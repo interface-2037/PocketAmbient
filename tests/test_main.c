@@ -732,6 +732,42 @@ TEST(test_tick_overflow)
     }
 }
 
+/* MOTHER refractory rule: after a sound above ~1.5 kHz (the chirr, the 1.95 kHz tone) starts, none starts
+ * again for 90 s. 8 hours of the composer alone (no synth), every high note-on listed, events clustered. */
+TEST(test_mother_refractory)
+{
+    g_ntr = 0;
+    sm_init(&S);
+    halm_bind(&S);
+    halm_set_trace(trace_cap, NULL);
+    halm_set_tick(0);
+    halm_ctrl_set(CR_MODE, MODE_MOTHER);
+    halm_ctrl_set(CR_DENSITY, 3);
+    halm_ctrl_set(CR_BRIGHT, 3);
+    halm_ctrl_set(CR_REVERB, 1);
+    halm_ctrl_set(CR_SEED_LOCK, 1);
+    halm_ctrl_set(CR_SEED, 77);
+    composer_init();
+    halm_press(BTN_A);
+    for (uint64_t t = 0; t < 8ull * 3600000ull; t++) { halm_set_tick(t); composer_tick(); }
+    halm_set_trace(NULL, NULL);
+    uint64_t last_on = 0, start = 0, min_gap = ~0ull;
+    int events = 0;
+    for (size_t i = 0; i < g_ntr; i++) {
+        if (g_tr[i].kind != TR_NOTE_ON || (int32_t)g_tr[i].b < 9300 || (g_tr[i].c & 0xFF) != ALGO_SUB) continue;
+        if (!events || g_tr[i].tick - last_on > 2000) {          /* a new event (a chirr is ~1.3 s of pulses) */
+            if (events && g_tr[i].tick - start < min_gap) min_gap = g_tr[i].tick - start;
+            start = g_tr[i].tick;
+            events++;
+        }
+        last_on = g_tr[i].tick;
+    }
+    printf("  MOTHER high events in 8 h: %d, minimum gap between starts %llu s\n", events,
+           (unsigned long long)(events > 1 ? min_gap / 1000 : 0));
+    CHECK(events > 20, "too few high events (%d)", events);
+    CHECK(min_gap >= 90000, "refractory gap %llu ms < 90000", (unsigned long long)min_gap);
+}
+
 TEST(test_sleep_timer)
 {
     run_cfg_t c = {0};
@@ -867,6 +903,12 @@ TEST(test_resume)
 int main(int argc, char **argv)
 {
     int longrun = argc > 1 && !strcmp(argv[1], "--long");
+    if (argc > 1 && !strcmp(argv[1], "--mother")) {           /* just the MOTHER refractory test */
+        RUN(test_mother_refractory);
+        printf("%d checks, %d failed
+", g_checks, g_fail);
+        return g_fail != 0;
+    }
     RUN(test_prng_kat);
     RUN(test_prng_streams);
     RUN(test_sched);
@@ -885,6 +927,7 @@ int main(int argc, char **argv)
     RUN(test_tick_overflow);
     RUN(test_menu_after_buttons);
     RUN(test_resume);
+    RUN(test_mother_refractory);
     if (longrun) RUN(test_sleep_timer);
     printf("\n%d checks, %d failed\n", g_checks, g_fail);
     return g_fail ? 1 : 0;
