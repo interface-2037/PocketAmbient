@@ -905,8 +905,7 @@ int main(int argc, char **argv)
     int longrun = argc > 1 && !strcmp(argv[1], "--long");
     if (argc > 1 && !strcmp(argv[1], "--mother")) {           /* just the MOTHER refractory test */
         RUN(test_mother_refractory);
-        printf("%d checks, %d failed
-", g_checks, g_fail);
+        printf("%d checks, %d failed\n", g_checks, g_fail);
         return g_fail != 0;
     }
     RUN(test_prng_kat);

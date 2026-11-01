@@ -23,7 +23,7 @@
 
 #define O (c->m.o)
 #define O_BUDGET 24
-#define TRIM     44900               /* loudness calibration (-21.5 LUFS) */
+#define TRIM     16000               /* loudness calibration (-21.5 LUFS): events are loud against the hum, as in the clip */
 #define AQ(x)    ((int32_t)((x) * 32768))
 
 /* ---- placement: mean interval (ms) at calm (zero activity) and busy (full activity) system activity.
@@ -346,7 +346,7 @@ static void clunk_tick(comp_t *c)
         q.amp = (uint32_t)mod_q15(CLUNK_AMP[i], w, 16000);
         q.pan = pan; q.send_rev = 9000;
         voice_setup(O.clunk_v[i], &q);
-        trigger(c, O.clunk_v[i], CLUNK_C0[i], SEC(5));
+        trigger(c, O.clunk_v[i], 3500, SEC(5));      /* trace pitch only: a clunk is not a "high" sound */
     }
     if (role(c, &O.clunk_v[CLUNK_VOICES]) >= 0) {                   /* faint air above 10 kHz, as in the clip */
         vparams_t q = {0};
