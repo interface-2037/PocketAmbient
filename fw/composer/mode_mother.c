@@ -23,7 +23,7 @@
 
 #define O (c->m.o)
 #define O_BUDGET 24
-#define TRIM     16000               /* loudness calibration (-21.5 LUFS): events are loud against the hum, as in the clip */
+#define TRIM     19500               /* loudness calibration (-21.5 LUFS): events are loud against the hum, as in the clip */
 #define AQ(x)    ((int32_t)((x) * 32768))
 
 /* ---- placement: mean interval (ms) at calm (zero activity) and busy (full activity) system activity.
@@ -44,12 +44,12 @@
 #define HUM_REF          9000        /* voice amp of a 0 dB partial at full hum level (g = 1.0) */
 #define HUM_REF_MEAN     4000        /* ... at the mean swell: the level everything else is measured against */
 #define CHIRR_MARGIN_DB  3           /* the chirr sits this far below the clip's level re the hum (it was piercing) */
-#define CHIRR_LEVEL_Q15  19000        /* chirr voice amp = HUM_REF_MEAN * 10^((5.5 - CHIRR_MARGIN_DB)/20); recalibrated by measurement */
+#define CHIRR_LEVEL_Q15  22000        /* chirr voice amp = HUM_REF_MEAN * 10^((5.5 - CHIRR_MARGIN_DB)/20); recalibrated by measurement */
 
 /* hum partials: Hz -> cents; levels re the strongest partial (dB). Voices pair partials (SUB: two sines). */
 static const int32_t HUM_C0[MOTHER_HUM_VOICES] = {4806, 5030, 4596, 5212, 3135};   /* 131.3 149.4 116.3 166.0 50.0 */
 static const int32_t HUM_C1[MOTHER_HUM_VOICES] = {4835, 6229, 4460, 5463, 3135};   /* 133.5 298.6 107.5 191.8  - */
-static const int32_t HUM_W [MOTHER_HUM_VOICES] = {32768, 5610, 19200, 23700, 0};   /* osc1 level re osc0 */
+static const int32_t HUM_W [MOTHER_HUM_VOICES] = {32768, 5610, 19200, 28900, 0};   /* osc1 level re osc0 */
 static const int32_t HUM_AMP[MOTHER_HUM_VOICES] = {6370, 3540, 1580, 573, 427};    /* HUM_REF * 10^(L/20) */
 
 /* chirr: per-pulse level (Q15 re the loudest) from the clip: 27 pulses, ~21 per second */
@@ -74,8 +74,8 @@ static const int32_t TONE_GATE[TONE_N] = {936, 303, 204, 281, 300, 83};
 #define HISS_ATTACK_MS   310         /* envelope times: the rise 25-75% takes 145 ms in the clip */
 #define HISS_RELEASE_MS  580         /* ... and the fall 75-25% takes 92 ms */
 #define HISS_LEN_MS     1700
-#define HISS_AMP        6500
-#define CLUNK_ATTACK_MS  290
+#define HISS_AMP        2400         /* clip level re the hum is ~4800; halved again so the 8 LU jump rule passes */
+#define CLUNK_ATTACK_MS  200
 #define CLUNK_RELEASE_MS 2700        /* the clip's fall 75-25% takes 435 ms */
 #define CLUNK_LEN_MS     370                  /* index of the 1.95 kHz tone */
 
@@ -321,11 +321,11 @@ static void vent_tick(comp_t *c)
 /* clunk: a heavy low thump. The clip's is modal (a metal structure ringing), so it is rebuilt from sine pairs
  * whose levels set each octave band (62 / 100+128 / 190+250 / 420 / 800 / 1700 Hz), plus a noise knock at 2.5-5 kHz. */
 #define CLUNK_VOICES 6
-#define CLUNK_AIR_AMP 900
+#define CLUNK_AIR_AMP 450
 static const int32_t CLUNK_C0[CLUNK_VOICES]  = {4335, 4762, 5921, 9240, 10388, 11562};
 static const int32_t CLUNK_C1[CLUNK_VOICES]  = {3507, 5446, 6819, 7935, 10847, 11562};
 static const int32_t CLUNK_W[CLUNK_VOICES]   = {7685, 28255, 17643, 17599, 32768, 0};      /* osc1 level re osc0 */
-static const int32_t CLUNK_AMP[CLUNK_VOICES] = {19700, 19700, 17000, 3720, 5760, 2380};   /* HUM_REF_MEAN * 5.86 (+15.4 dB re the hum) * band share */
+static const int32_t CLUNK_AMP[CLUNK_VOICES] = {9850, 9850, 8500, 1860, 2880, 1190}     /* half the clip's level re the hum, for the same jump rule */;   /* HUM_REF_MEAN * 5.86 (+15.4 dB re the hum) * band share */
 
 static void clunk_tick(comp_t *c)
 {
@@ -382,7 +382,7 @@ static void hum_start(comp_t *c)
         p.attack = env_attack_ms(6000); p.decay = env_decay_ms(1000); p.sustain = 32768;
         p.release = env_release_ms(6000);
         p.amp = (uint32_t)mul_q15(HUM_AMP[i], O.hum_g);       /* re-articulate at the current level */
-        p.pan = (uint32_t)(16384 + (i & 1 ? 1200 : -1200));
+        p.pan = (uint32_t)(16384 + (i & 1 ? 7000 : -7000));
         p.send_rev = 5000;
         p.slew = slew_code(5000);
         voice_setup(O.hum_v[i], &p);
