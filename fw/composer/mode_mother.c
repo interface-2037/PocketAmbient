@@ -23,7 +23,7 @@
 
 #define O (c->m.o)
 #define O_BUDGET 24
-#define TRIM     19500               /* loudness calibration (-21.5 LUFS): events are loud against the hum, as in the clip */
+#define TRIM     28500               /* loudness calibration (-21.5 LUFS): events are loud against the hum, as in the clip */
 #define AQ(x)    ((int32_t)((x) * 32768))
 
 /* ---- placement: mean interval (ms) at calm (zero activity) and busy (full activity) system activity.
@@ -74,7 +74,7 @@ static const int32_t TONE_GATE[TONE_N] = {936, 303, 204, 281, 300, 83};
 #define HISS_ATTACK_MS   310         /* envelope times: the rise 25-75% takes 145 ms in the clip */
 #define HISS_RELEASE_MS  580         /* ... and the fall 75-25% takes 92 ms */
 #define HISS_LEN_MS     1700
-#define HISS_AMP        2400         /* clip level re the hum is ~4800; halved again so the 8 LU jump rule passes */
+#define HISS_AMP        4800
 #define CLUNK_ATTACK_MS  200
 #define CLUNK_RELEASE_MS 2700        /* the clip's fall 75-25% takes 435 ms */
 #define CLUNK_LEN_MS     370                  /* index of the 1.95 kHz tone */
@@ -92,7 +92,7 @@ extern uint32_t g_mother_solo, g_mother_solo_div;
 #define SOLO_TRACK  (1u << 6)
 #define SOLO_TONE0  8                /* bits 8..13 = tone types 0..5 */
 #define SOLO_ON(bit) (g_mother_solo == 0 || (g_mother_solo & (bit)))
-#define SOLO_PACE(ms) ((int32_t)((ms) / (int32_t)(g_mother_solo_div ? g_mother_solo_div : 1)))
+#define SOLO_PACE(ms) ((int32_t)(g_mother_solo ? (ms) / (int32_t)(g_mother_solo_div ? g_mother_solo_div : 1) : (ms)))
 #else
 #define SOLO_ON(bit) 1
 #define SOLO_PACE(ms) (ms)
@@ -321,11 +321,11 @@ static void vent_tick(comp_t *c)
 /* clunk: a heavy low thump. The clip's is modal (a metal structure ringing), so it is rebuilt from sine pairs
  * whose levels set each octave band (62 / 100+128 / 190+250 / 420 / 800 / 1700 Hz), plus a noise knock at 2.5-5 kHz. */
 #define CLUNK_VOICES 6
-#define CLUNK_AIR_AMP 450
+#define CLUNK_AIR_AMP 900
 static const int32_t CLUNK_C0[CLUNK_VOICES]  = {4335, 4762, 5921, 9240, 10388, 11562};
 static const int32_t CLUNK_C1[CLUNK_VOICES]  = {3507, 5446, 6819, 7935, 10847, 11562};
 static const int32_t CLUNK_W[CLUNK_VOICES]   = {7685, 28255, 17643, 17599, 32768, 0};      /* osc1 level re osc0 */
-static const int32_t CLUNK_AMP[CLUNK_VOICES] = {9850, 9850, 8500, 1860, 2880, 1190}     /* half the clip's level re the hum, for the same jump rule */;   /* HUM_REF_MEAN * 5.86 (+15.4 dB re the hum) * band share */
+static const int32_t CLUNK_AMP[CLUNK_VOICES] = {19700, 19700, 17000, 3720, 5760, 2380};   /* HUM_REF_MEAN * 5.86 (+15.4 dB re the hum) * band share */
 
 static void clunk_tick(comp_t *c)
 {
