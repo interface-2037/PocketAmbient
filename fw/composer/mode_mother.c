@@ -1,31 +1,23 @@
 /*
  * mode_mother.c - MOTHER: inside the Nostromo. No music, no score: machinery.
  *
- *  Tone set from the user's reference clip (see the tables below).
- *  - Machinery hum: seven sine partials at the clip's frequencies and levels
- *    (each slowly beating against a detuned twin) over a low noise rumble,
- *    building and receding over tens of seconds.
- *  - Coolant / pipe flow: two resonant noise beds whose resonances and levels
- *    wander slowly (seconds-long slews), with occasional gurgles (short bursts
- *    of bubbly resonant noise at random low pitches).
- *  - Relays: dull ~1-2 ms double clicks (close, then a bounce 6-15 ms later),
- *    in small clusters.
- *  - Servos / motors: a pulse-wave whine that glides up, holds, and glides back
- *    down over 0.3-2 s.
- *  - Disk / tape drives: a spin-up whir (40 Hz up), bursts of rapid seek ticks, a spin-down.
- *  - Thermal ticks: rare, very quiet metallic pings (short inharmonic FM).
- *  - Data chirrs: the clip's beep gesture - near-pure sine pulses 20 per second
- *    (25-35 ms each) at one pitch (or two alternating), fading out over the last
- *    ~0.6 s, with readout ticks riding along. Pitches 1.55-2.2 kHz (the clip's
- *    2.63 kHz was too piercing). Single quiet tones now and then in between.
- *  - Vent hiss: a rare 1-2 s broadband air release.
- *  - Clunks: a rare heavy low thump (falling sine + dark noise).
- *  - Motion tracker: a very rare event (~1-4 h apart): pings speed up and rise
- *    as `distance` closes, ending in rapid beeping.
+ * Every sound here reproduces one sound in the user's reference clip (reference/MOTHER.wav), measured by
+ * tools/mother_ref.py into docs/MOTHER_REFERENCE.md. The clip is film audio with the silent gaps edited
+ * out, so it is a catalog of sounds: its overall envelope and the spacing between sounds are NOT copied.
+ * Only the mix is: the sounds that are in the clip, each as accurate as the synth allows, and sparse.
+ *  - Machinery hum: one steady partial set (131-133 / 149 / 116 / 107 / 50 / ... Hz at the clip's levels),
+ *    swelling slowly over ~18 dB, under a faint room-tone floor.
+ *  - Data chirr: sine pulses at the clip's 2.63 kHz, ~21 per second, 2nd/3rd harmonic as in the clip,
+ *    fading out over ~0.8 s. Its level is the clip's level relative to the hum minus CHIRR_MARGIN_DB.
+ *  - Single tones at 430 / 490 / 700 / 750 / 910 / 1950 Hz, the clip's mid-register tones.
+ *  - Vent hiss (broadband air release) and clunk (heavy low thump), both rare.
+ *  - Coolant / pipe flow (low resonant noise beds and gurgles): optional, MOTHER_PIPE_FLOW.
+ *  - Motion tracker: NOT IN THE CLIP, kept by decision as a very rare event (~1-4 h apart). Not tuned.
+ * Cut because they are not in the clip (D66): relays, servos, disk/tape drives, thermal pings, readout ticks.
  *
- * Conductor: `system_activity` wanders slowly (weather + random walk + the
- * density setting) and sets how often everything happens. Tracker alerts are
- * more likely when the shared weather tension is high.
+ * Conductor: `system_activity` wanders slowly (weather + random walk + the density setting) and scales how
+ * often everything happens (calm = long waits, busy = short). Sounds above ~1.5 kHz (the chirr and the
+ * 1.95 kHz tone) never start within HIGH_REFRACT_MS of each other.
  */
 #include "cint.h"
 
@@ -34,18 +26,88 @@
 #define TRIM     44900               /* loudness calibration (-21.5 LUFS) */
 #define AQ(x)    ((int32_t)((x) * 32768))
 
-/* Tone set measured from the reference clip (MOTHER.wav, 2026-10-10):
- * - hum partials (Hz, dB rel. 131.9 Hz): 131.9 0, 115.7 -4.9, 149.4 -5.7, 205.9 -7.3,
- *   87.5 -8.8, 57.9 -17.9, 49.8 -25.9; 263.8 Hz (2nd harmonic of 131.9) -18
- * - beeps: near-pure sines (3rd harmonic -40 dB, 2nd -27 dB), pulsed 20/s in one ~1 s
- *   chirr that fades out; a few quiet single tones at other pitches
- * - a broadband vent hiss (~1.5 s) and one heavy low clunk
- * - little above 5 kHz, near-mono (L/R correlation 0.93) */
-static const int32_t HUM_CENTS[7] = {4814, 4587, 5030, 5585, 4104, 3389, 3128};
-static const int32_t HUM_AMP[7]   = {5400, 3070, 2800, 2330, 1960, 680, 280};
-#define BEEP_LO   9050             /* ~1.55 kHz */
-#define BEEP_HI   9686             /* ~2.2 kHz: the clip's 2.63 kHz was too high */
-#define TONE_LO   8700             /* ~1.25 kHz */
+/* ---- placement: mean interval (ms) at calm (zero activity) and busy (full activity) system activity.
+ * Waits are random: a quarter of the mean fixed plus an exponential for the rest. ---- */
+#define TONE_CALM_MS    180000       /* single tones: every 1-3 min */
+#define TONE_BUSY_MS     60000
+#define CHIRR_CALM_MS   360000       /* chirr: every 3-6 min */
+#define CHIRR_BUSY_MS   180000
+#define HISS_CALM_MS    480000       /* vent hiss: every 3-8 min */
+#define HISS_BUSY_MS    180000
+#define CLUNK_CALM_MS   720000       /* clunk: every 5-12 min */
+#define CLUNK_BUSY_MS   300000
+#define HIGH_REFRACT_MS  90000       /* chirr / 1.95 kHz tone: at least this long between starts */
+#define HIGH_CENTS         9300      /* ~1.8 kHz: "high" for the refractory rule and its test */
+
+/* ---- levels. Q15 voice amplitudes derive from one reference: the hum's strongest partial (HUM_REF at the
+ * mean swell). Other sounds are the clip's level relative to the hum, in dB, from the catalog. ---- */
+#define HUM_REF          9000        /* voice amp of a 0 dB partial at full hum level (g = 1.0) */
+#define HUM_REF_MEAN     4000        /* ... at the mean swell: the level everything else is measured against */
+#define CHIRR_MARGIN_DB  3           /* the chirr sits this far below the clip's level re the hum (it was piercing) */
+#define CHIRR_LEVEL_Q15  8800        /* chirr voice amp = HUM_REF_MEAN * 10^((5.5 - CHIRR_MARGIN_DB)/20); recalibrated by measurement */
+
+/* hum partials: Hz -> cents; levels re the strongest partial (dB). Voices pair partials (SUB: two sines). */
+static const int32_t HUM_C0[MOTHER_HUM_VOICES] = {4806, 5030, 4596, 5212, 3135};   /* 131.3 149.4 116.3 166.0 50.0 */
+static const int32_t HUM_C1[MOTHER_HUM_VOICES] = {4835, 6229, 4460, 5463, 3135};   /* 133.5 298.6 107.5 191.8  - */
+static const int32_t HUM_W [MOTHER_HUM_VOICES] = {32768, 5610, 19200, 23700, 0};   /* osc1 level re osc0 */
+static const int32_t HUM_AMP[MOTHER_HUM_VOICES] = {6370, 3540, 1580, 573, 427};    /* HUM_REF * 10^(L/20) */
+
+/* chirr: per-pulse level (Q15 re the loudest) from the clip: 27 pulses, ~21 per second */
+#define CHIRR_PULSES 27
+static const uint16_t CHIRR_ENV[CHIRR_PULSES] = {
+    17597, 19973, 19074, 17801, 16805, 14303, 16234, 30580, 32767, 28869, 29204, 27570, 27889, 25730,
+    24012, 20675, 19518, 17196, 20675, 11362, 7951, 7169, 6032, 4078, 2954, 2374, 1720};
+#define CHIRR_CENTS   10000          /* 2637.5 Hz */
+#define CHIRR_SPREAD     26          /* +/- cents (1.5%) */
+#define CHIRR_H2_Q15   1843          /* -25 dB */
+#define CHIRR_H3_Q15    327          /* -38.5 dB, carried by a second voice */
+#define CHIRR_GATE_MS    20
+
+/* single tones: pitch (cents), level re the hum (Q15 multiplier of HUM_REF_MEAN), 2nd harmonic (Q15), gate ms */
+#define TONE_N 6
+static const int32_t TONE_C[TONE_N]    = {6859, 7094, 7700, 7819, 8157, 9470};   /* 430 492 698 748 909 1940 Hz */
+static const int32_t TONE_LV[TONE_N]   = {3800, 14300, 8200, 41000, 2100, 31300};
+static const int32_t TONE_H2[TONE_N]   = {2370, 10880, 521, 2751, 1036, 340};
+static const int32_t TONE_GATE[TONE_N] = {936, 303, 204, 281, 300, 83};
+#define TONE_HIGH 5
+
+#define HISS_ATTACK_MS   310         /* envelope times: the rise 25-75% takes 145 ms in the clip */
+#define HISS_RELEASE_MS  580         /* ... and the fall 75-25% takes 92 ms */
+#define HISS_LEN_MS     1700
+#define CLUNK_ATTACK_MS   60
+#define CLUNK_RELEASE_MS 2700        /* the clip's fall 75-25% takes 435 ms */
+#define CLUNK_LEN_MS     370                  /* index of the 1.95 kHz tone */
+
+/* ---- host-only solo option (model/render.c --solo): render one MOTHER sound alone and dry, with its
+ * events speeded up. Compiled only into the host renderer; the firmware and the tests are unchanged. ---- */
+#ifdef AP_HOST_SOLO
+extern uint32_t g_mother_solo, g_mother_solo_div;
+#define SOLO_HUM    (1u << 0)
+#define SOLO_ROOM   (1u << 1)
+#define SOLO_CHIRR  (1u << 2)
+#define SOLO_HISS   (1u << 3)
+#define SOLO_CLUNK  (1u << 4)
+#define SOLO_FLOW   (1u << 5)
+#define SOLO_TRACK  (1u << 6)
+#define SOLO_TONE0  8                /* bits 8..13 = tone types 0..5 */
+#define SOLO_ON(bit) (g_mother_solo == 0 || (g_mother_solo & (bit)))
+#define SOLO_PACE(ms) ((int32_t)((ms) / (int32_t)(g_mother_solo_div ? g_mother_solo_div : 1)))
+#else
+#define SOLO_ON(bit) 1
+#define SOLO_PACE(ms) (ms)
+#define SOLO_HUM 0
+#define SOLO_ROOM 0
+#define SOLO_CHIRR 0
+#define SOLO_HISS 0
+#define SOLO_CLUNK 0
+#define SOLO_FLOW 0
+#define SOLO_TRACK 0
+#define SOLO_TONE0 0
+#endif
+
+#ifndef MOTHER_PIPE_FLOW
+#define MOTHER_PIPE_FLOW 1
+#endif
 
 static int role(comp_t *c, int *slot) { return role_alloc(slot, c->gen, 0, AP_KS_FIRST - 1, O_BUDGET); }
 static int owned(comp_t *c, int v) { return v >= 0 && g_vinfo[v].owner == c->gen; }
@@ -59,29 +121,30 @@ static void trigger(comp_t *c, int v, int32_t cents, uint32_t max_ms)
 static void off(comp_t *c, int v) { if (owned(c, v)) voice_off(v); }
 
 /* mean interval: `calm_ms` at zero activity down to `busy_ms` at full activity */
-static uint32_t mean_ms(comp_t *c, int32_t calm_ms, int32_t busy_ms)
+static int32_t mean_ms(comp_t *c, int32_t calm_ms, int32_t busy_ms)
 {
-    return (uint32_t)(calm_ms + mul_q15(busy_ms - calm_ms, O.activity));
+    return calm_ms + mul_q15(busy_ms - calm_ms, O.activity);
 }
-static int32_t wait_ms(comp_t *c, int32_t calm_ms, int32_t busy_ms, int32_t min_ms)
+/* a random wait with that mean: a quarter fixed, the rest exponential */
+static int32_t wait_ms(comp_t *c, int32_t calm_ms, int32_t busy_ms)
 {
-    return min_ms + (int32_t)prng_exp(&c->r_rhythm, mean_ms(c, calm_ms, busy_ms));
+    int32_t mean = mean_ms(c, calm_ms, busy_ms);
+    int32_t w = mean / 4 + (int32_t)prng_exp(&c->r_rhythm, (uint32_t)(mean - mean / 4));
+    return SOLO_PACE(w);
 }
+/* a high event (chirr, 1.95 kHz tone) starts now: nothing high may start for HIGH_REFRACT_MS */
+static void hi_start(comp_t *c) { O.hi_block = SOLO_PACE(HIGH_REFRACT_MS); }
 
-/* noise patch shared by the mechanical clicks (relays, seek ticks) */
-static void click_patch(comp_t *c, int v, uint32_t hz)
+/* level of a sound `lv_q15` times the hum reference, with wide per-event variation (about -6..+3.5 dB) */
+static int32_t event_amp(comp_t *c, int32_t lv_q15)
 {
-    vparams_t p = {0};
-    p.algo = ALGO_NOISE; p.noise = NOISE_PINK; p.fmode = FMODE_LP;
-    p.cutoff = svf_coef_hz(hz); p.reso = 18000;            /* dull, not ringing */
-    p.attack = env_attack_ms(0); p.decay = env_decay_ms(1); p.sustain = 0;
-    p.release = env_release_ms(2);
-    p.amp = 4000; p.pan = c_pan_rand(c, 2250); p.send_rev = 4000; p.send_echo = 1000;
-    voice_setup(v, &p);
+    int32_t w = prng_range(&c->r_timbre, -32768, 32767);
+    return mod_q15(mul_q15(HUM_REF_MEAN, lv_q15), w, 16000);
 }
 
 /* -------------------------------------------------------------- coolant flow */
 
+#if MOTHER_PIPE_FLOW
 static void flow_start(comp_t *c, int i)
 {
     if (role(c, &O.flow_v[i]) < 0) return;
@@ -135,258 +198,94 @@ static void gurgle_tick(comp_t *c)
     trigger(c, O.gurgle_v, 0, SEC(5));
     O.gurgle_step = 20;                                   /* gate length */
     if (--O.gurgle_left) O.gurgle_next = prng_range(&c->r_rhythm, 60, 200);
-    else O.gurgle_next = wait_ms(c, 45000, 15000, 4000);
+    else O.gurgle_next = SOLO_PACE(wait_ms(c, 45000, 15000));
 }
+#endif
 
-/* ------------------------------------------------------------------ relays */
+/* ------------------------------------------------------------- data chirr */
 
-static void relay_tick(comp_t *c)
-{
-    if (O.relay_off > 0 && --O.relay_off == 0) { off(c, O.relay_v[0]); off(c, O.relay_v[1]); }
-    if (O.relay_bounce > 0 && --O.relay_bounce == 0 && owned(c, O.relay_v[1])) {
-        hal_vwrite((unsigned)O.relay_v[1], VR_AMP, (uint32_t)prng_range(&c->r_timbre, 2200, 4200));
-        trigger(c, O.relay_v[1], 0, SEC(2));             /* the contact bounce */
-        O.relay_off = 2;
-    }
-    if (--O.relay_next > 0) return;
-    if (!O.relay_left) {
-        O.relay_left = (uint8_t)prng_range(&c->r_rhythm, 1, 4);         /* a small cluster */
-        for (int i = 0; i < 2; i++)
-            if (!owned(c, O.relay_v[i]) && role(c, &O.relay_v[i]) >= 0)
-                click_patch(c, O.relay_v[i], (uint32_t)prng_range(&c->r_timbre, 1000, 2000));
-    }
-    if (owned(c, O.relay_v[0])) {
-        hal_vwrite((unsigned)O.relay_v[0], VR_AMP, (uint32_t)prng_range(&c->r_timbre, 4000, 7000));
-        trigger(c, O.relay_v[0], 0, SEC(2));             /* contact closes */
-        O.relay_off = 2;
-        O.relay_bounce = prng_range(&c->r_rhythm, 6, 15);
-    }
-    if (--O.relay_left) O.relay_next = prng_range(&c->r_rhythm, 40, 220);
-    else O.relay_next = wait_ms(c, 30000, 7000, 1500);
-}
-
-/* ------------------------------------------------------------------- servos */
-
-static void servo_tick(comp_t *c)
-{
-    if (--O.servo_next > 0) return;
-    unsigned v = (unsigned)O.servo_v;
-    switch (O.servo_phase) {
-    case 0: {                                             /* start: low pitch, then glide up */
-        if (role(c, &O.servo_v) < 0) { O.servo_next = 3000; return; }
-        v = (unsigned)O.servo_v;
-        O.servo_lo = prng_range(&c->r_timbre, 4500, 6600);               /* ~140-380 Hz */
-        O.servo_hi = O.servo_lo + prng_range(&c->r_timbre, 700, 1900);
-        vparams_t p = {0};
-        p.algo = ALGO_PULSE; p.wave = 11469;
-        p.pinc0 = p.pinc1 = pitch_inc(O.servo_lo);
-        p.fmode = FMODE_LP; p.cutoff = svf_coef_hz(1800); p.reso = 16000;
-        p.attack = env_attack_ms(80); p.decay = env_decay_ms(1000); p.sustain = 32768;
-        p.release = env_release_ms(120);
-        p.amp = (uint32_t)prng_range(&c->r_timbre, 1800, 3000);
-        p.pan = c_pan_rand(c, 3000); p.send_rev = 7000; p.send_echo = 1500;
-        voice_setup((int)v, &p);
-        trigger(c, O.servo_v, O.servo_lo, SEC(10));
-        O.servo_t = prng_range(&c->r_rhythm, 300, 900);
-        hal_vwrite(v, VR_GLIDE, slew_code((uint32_t)O.servo_t));
-        hal_vwrite(v, VR_PINC0, pitch_inc(O.servo_hi));
-        O.servo_phase = 1;
-        O.servo_next = O.servo_t;
-        return;
-    }
-    case 1:                                               /* hold at speed */
-        O.servo_phase = 2;
-        O.servo_next = prng_range(&c->r_rhythm, 200, 1200);
-        return;
-    case 2:                                               /* glide back down */
-        if (owned(c, O.servo_v)) {
-            O.servo_t = prng_range(&c->r_rhythm, 300, 900);
-            hal_vwrite(v, VR_GLIDE, slew_code((uint32_t)O.servo_t));
-            hal_vwrite(v, VR_PINC0, pitch_inc(O.servo_lo));
-        }
-        O.servo_phase = 3;
-        O.servo_next = O.servo_t;
-        return;
-    default:
-        off(c, O.servo_v);
-        O.servo_phase = 0;
-        O.servo_next = wait_ms(c, 40000, 10000, 2000);
-        return;
-    }
-}
-
-/* ------------------------------------------------------------------- drives */
-
-static void drive_tick(comp_t *c)
-{
-    if (O.seek_off > 0 && --O.seek_off == 0) off(c, O.seek_v);
-    if (O.drive_phase == 2 && --O.seek_next <= 0) {
-        if (O.seek_left > 0) {                            /* one seek tick */
-            if (owned(c, O.seek_v)) {
-                hal_vwrite((unsigned)O.seek_v, VR_AMP, (uint32_t)prng_range(&c->r_timbre, 2600, 4600));
-                trigger(c, O.seek_v, 0, SEC(2));
-                O.seek_off = 1;
-            }
-            O.seek_left--;
-            O.seek_next = prng_range(&c->r_rhythm, 8, 25);
-        } else {                                          /* next seek burst */
-            O.seek_left = (int16_t)prng_range(&c->r_rhythm, 5, 20);
-            O.seek_next = prng_range(&c->r_rhythm, 100, 600);
-        }
-    }
-    if (--O.drive_next > 0) return;
-    unsigned v = (unsigned)O.drive_v;
-    switch (O.drive_phase) {
-    case 0: {                                             /* spin-up whir */
-        if (role(c, &O.drive_v) < 0) { O.drive_next = 10000; return; }
-        v = (unsigned)O.drive_v;
-        vparams_t p = {0};
-        p.algo = ALGO_PAD; p.wave = 9000;
-        p.pinc0 = pitch_inc(2750); p.pinc1 = pitch_inc(2756);           /* ~40 Hz */
-        p.fmode = FMODE_LP; p.cutoff = svf_coef_hz(700); p.reso = 20000;
-        p.attack = env_attack_ms(1500); p.decay = env_decay_ms(1000); p.sustain = 32768;
-        p.release = env_release_ms(800);
-        p.amp = 2000; p.pan = c_pan_rand(c, 2000); p.send_rev = 8000;
-        voice_setup((int)v, &p);
-        trigger(c, O.drive_v, 2750, SEC(40));
-        int32_t spin = prng_range(&c->r_rhythm, 1200, 2500);
-        int32_t top = prng_range(&c->r_timbre, 4300, 5100);              /* ~100-160 Hz */
-        hal_vwrite(v, VR_GLIDE, slew_code((uint32_t)spin));
-        hal_vwrite(v, VR_PINC0, pitch_inc(top));
-        hal_vwrite(v, VR_PINC1, pitch_inc(top + 6));
-        if (!owned(c, O.seek_v) && role(c, &O.seek_v) >= 0) click_patch(c, O.seek_v, 1800);
-        O.drive_phase = 1;
-        O.drive_next = spin;
-        return;
-    }
-    case 1:                                               /* up to speed: seek */
-        O.drive_phase = 2;
-        O.seek_left = 0;
-        O.seek_next = prng_range(&c->r_rhythm, 100, 400);
-        O.drive_next = prng_range(&c->r_rhythm, 3000, 12000);
-        return;
-    case 2:                                               /* spin down */
-        if (owned(c, O.drive_v)) {
-            hal_vwrite(v, VR_GLIDE, slew_code(2000));
-            hal_vwrite(v, VR_PINC0, pitch_inc(2750));
-            hal_vwrite(v, VR_PINC1, pitch_inc(2756));
-        }
-        O.drive_phase = 3;
-        O.drive_next = 1600;
-        return;
-    default:
-        off(c, O.drive_v);
-        O.drive_phase = 0;
-        O.drive_next = wait_ms(c, 240000, 90000, 20000);
-        return;
-    }
-}
-
-/* ------------------------------------------------------------ thermal ticks */
-
-static void therm_tick(comp_t *c)
-{
-    if (--O.therm_next > 0) return;
-    int *slot = &O.therm_v[O.therm_i];
-    O.therm_i ^= 1;
-    if (role(c, slot) >= 0) {
-        int32_t cents = prng_range(&c->r_timbre, 8400, 9300);           /* ~1-1.75 kHz */
-        vparams_t q = {0};
-        q.algo = ALGO_FM;
-        q.pinc0 = pitch_inc(cents);
-        q.pinc1 = prng_chance(&c->r_timbre, 32768) ? inc_mul_ratio(q.pinc0, 173, 100)
-                                                   : inc_mul_ratio(q.pinc0, 289, 100);
-        q.fm_index = 400; q.fm_sus = 40; q.mod_decay = env_decay_ms(60);
-        q.attack = env_attack_ms(1); q.decay = env_decay_ms((uint32_t)prng_range(&c->r_timbre, 150, 350));
-        q.sustain = 0; q.release = env_release_ms(200);
-        q.fmode = FMODE_LP; q.cutoff = svf_coef_hz(3000); q.reso = 24000;
-        q.amp = (uint32_t)prng_range(&c->r_timbre, 400, 1000);
-        q.pan = c_pan_rand(c, 3750); q.send_rev = 7000; q.send_echo = 2500;
-        voice_setup(*slot, &q);
-        trigger(c, *slot, cents, SEC(3));
-        voice_off(*slot);                                 /* gate 0: the decay does the rest */
-    }
-    O.therm_next = wait_ms(c, 20000, 10000, 2000);
-}
-
-/* ------------------------------------------------------------- data beeps */
-
-/* near-pure sine (+ a -27 dB 2nd harmonic, as in the clip) with soft 2-3 ms edges */
-static void beep_patch(comp_t *c, int v, int32_t cents, uint32_t amp, uint32_t pan)
+/* A chirr: CHIRR_PULSES sine pulses ~47 ms apart, levels from the clip's pulse train, pitch +/-1.5% of 2.63 kHz.
+ * Voice 0 carries the fundamental and the 2nd harmonic, voice 1 the 3rd. */
+static void chirr_patch(comp_t *c, int v, int32_t cents, uint32_t wave, uint32_t pan)
 {
     (void)c;
     vparams_t p = {0};
-    p.algo = ALGO_SUB; p.wave = 1500;
+    p.algo = ALGO_SUB; p.wave = wave;
     p.pinc0 = pitch_inc(cents); p.pinc1 = pitch_inc(cents + 1200);
-    p.fmode = FMODE_LP; p.cutoff = svf_coef_hz(5000); p.reso = 32767;
+    p.fmode = FMODE_BYPASS; p.reso = 32767;
     p.attack = env_attack_ms(2); p.decay = env_decay_ms(1000); p.sustain = 32768;
     p.release = env_release_ms(3);
-    p.amp = amp; p.pan = pan;
+    p.amp = 0; p.pan = pan;
     p.send_rev = 9000; p.send_echo = 2500;
     p.slew = slew_code(1);                                /* per-pulse level steps */
     voice_setup(v, &p);
 }
 
-static void rtick(comp_t *c)
-{
-    if (!owned(c, O.rtick_v)) {
-        if (role(c, &O.rtick_v) < 0) return;
-        click_patch(c, O.rtick_v, 2000);
-    }
-    hal_vwrite((unsigned)O.rtick_v, VR_AMP, (uint32_t)prng_range(&c->r_timbre, 1500, 3000));
-    trigger(c, O.rtick_v, 0, SEC(2));
-    O.rtick_off = 2;
-}
-
-static void rtick_tick(comp_t *c)
-{
-    if (O.rtick_off > 0 && --O.rtick_off == 0) off(c, O.rtick_v);
-}
-
-/* a chirr: 15-25 pulses 50 ms apart, full level, then ~11 dB of fade over the last 12 */
 static void chirr_tick(comp_t *c)
 {
-    if (O.chirr_off > 0 && --O.chirr_off == 0) off(c, O.chirr_v);
-    if (--O.chirr_next > 0) return;
-    if (O.chirr_left <= 0) {                              /* start a chirr */
-        if (role(c, &O.chirr_v) < 0) { O.chirr_next = 2000; return; }
-        int32_t cents = (prng_range(&c->r_harm, BEEP_LO, BEEP_HI) / 25) * 25;
-        O.chirr_cents[0] = O.chirr_cents[1] = cents;
-        if (prng_chance(&c->r_form, 11500))               /* ~35%: two alternating pitches */
-            O.chirr_cents[1] = clampi(cents - (prng_range(&c->r_harm, 150, 500) / 25) * 25, TONE_LO, BEEP_HI);
-        O.chirr_amp = prng_range(&c->r_timbre, 2800, 4000);
-        beep_patch(c, O.chirr_v, cents, (uint32_t)O.chirr_amp, (uint32_t)c_pan_rand(c, 1500));
-        O.chirr_n = O.chirr_left = (int16_t)prng_range(&c->r_rhythm, 15, 25);
+    if (O.chirr_off > 0 && --O.chirr_off == 0) { off(c, O.chirr_v[0]); off(c, O.chirr_v[1]); }
+    if (!SOLO_ON(SOLO_CHIRR) || --O.chirr_next > 0) return;
+    if (O.chirr_left <= 0) {                              /* start a chirr, unless a high sound is too recent */
+        if (O.hi_block > 0) { O.chirr_next = O.hi_block + SOLO_PACE(prng_range(&c->r_rhythm, 1000, 30000)); return; }
+        if (role(c, &O.chirr_v[0]) < 0 || role(c, &O.chirr_v[1]) < 0) { O.chirr_next = 2000; return; }
+        int32_t spread = prng_range(&c->r_harm, -CHIRR_SPREAD, CHIRR_SPREAD);
+        O.chirr_cents = CHIRR_CENTS + spread;
+        O.chirr_amp = event_amp(c, CHIRR_LEVEL_Q15 * 32768 / HUM_REF_MEAN);
+        uint32_t pan = (uint32_t)c_pan_rand(c, 1500);
+        chirr_patch(c, O.chirr_v[0], O.chirr_cents, CHIRR_H2_Q15, pan);
+        chirr_patch(c, O.chirr_v[1], O.chirr_cents + 1902, 0, pan);       /* 3 f */
+        O.chirr_n = O.chirr_left = CHIRR_PULSES;
+        hi_start(c);
     }
-    if (owned(c, O.chirr_v)) {
-        unsigned v = (unsigned)O.chirr_v;
+    if (owned(c, O.chirr_v[0]) && owned(c, O.chirr_v[1])) {
         int k = O.chirr_n - O.chirr_left;                 /* pulse index */
-        if (O.chirr_left <= 12) O.chirr_amp = mul_q15(O.chirr_amp, 29500);
-        int32_t cents = O.chirr_cents[k & 1];
-        hal_vwrite(v, VR_PINC0, pitch_inc(cents));
-        hal_vwrite(v, VR_PINC1, pitch_inc(cents + 1200));
-        hal_vwrite(v, VR_AMP, (uint32_t)O.chirr_amp);
-        trigger(c, O.chirr_v, cents, SEC(2));
-        O.chirr_off = prng_range(&c->r_rhythm, 25, 35);
-        if (k < 8 && !(k & 1)) rtick(c);                  /* readout ticks on the loud part */
+        int32_t w = prng_range(&c->r_timbre, -32768, 32767);
+        int32_t amp = mod_q15(mul_q15(O.chirr_amp, CHIRR_ENV[k]), w, 3000);   /* +/-1 dB */
+        hal_vwrite((unsigned)O.chirr_v[0], VR_AMP, (uint32_t)amp);
+        hal_vwrite((unsigned)O.chirr_v[1], VR_AMP, (uint32_t)mul_q15(amp, CHIRR_H3_Q15));
+        trigger(c, O.chirr_v[0], O.chirr_cents, SEC(2));
+        trigger(c, O.chirr_v[1], O.chirr_cents + 1902, SEC(2));
+        O.chirr_off = CHIRR_GATE_MS + prng_range(&c->r_rhythm, -2, 2);
     }
-    if (--O.chirr_left > 0) O.chirr_next = 50;
-    else O.chirr_next = wait_ms(c, 75000, 15000, 6000);
+    if (--O.chirr_left > 0) O.chirr_next = prng_range(&c->r_rhythm, 43, 52);
+    else O.chirr_next = wait_ms(c, CHIRR_CALM_MS, CHIRR_BUSY_MS);
 }
 
-/* now and then a single quiet tone at another pitch; rarely a held one (~0.4 s) */
+/* ------------------------------------------------------------ single tones */
+
+
+static int tone_allowed(comp_t *c, int k)
+{
+    if (k == TONE_HIGH && O.hi_block > 0) return 0;       /* the 1.95 kHz tone is a high sound */
+#ifdef AP_HOST_SOLO
+    if (g_mother_solo && !(g_mother_solo & (1u << (SOLO_TONE0 + k)))) return 0;
+#endif
+    return 1;
+}
+
 static void tone_tick(comp_t *c)
 {
     if (O.tone_off > 0 && --O.tone_off == 0) off(c, O.tone_v);
     if (--O.tone_next > 0) return;
-    O.tone_next = wait_ms(c, 40000, 12000, 3000);
-    if (role(c, &O.tone_v) < 0) return;
-    int32_t cents = (prng_range(&c->r_harm, TONE_LO, BEEP_HI) / 25) * 25;
-    uint32_t amp = (uint32_t)prng_range(&c->r_timbre, 700, 1300);   /* one draw per statement: */
-    beep_patch(c, O.tone_v, cents, amp, (uint32_t)c_pan_rand(c, 3000));  /* gcc/clang arg order differs */
-    trigger(c, O.tone_v, cents, SEC(2));
-    O.tone_off = prng_chance(&c->r_form, 6500) ? prng_range(&c->r_rhythm, 300, 500)
-                                               : prng_range(&c->r_rhythm, 35, 60);
+    O.tone_next = wait_ms(c, TONE_CALM_MS, TONE_BUSY_MS);
+    int k = (int)prng_range(&c->r_harm, 0, TONE_N - 1);
+    for (int tries = 0; tries < TONE_N && !tone_allowed(c, k); tries++) k = (k + 1) % TONE_N;
+    if (!tone_allowed(c, k) || role(c, &O.tone_v) < 0) return;
+    int32_t cents = TONE_C[k] + prng_range(&c->r_harm, -26, 26);        /* +/-1.5% */
+    int32_t amp = event_amp(c, TONE_LV[k]);
+    vparams_t p = {0};
+    p.algo = ALGO_SUB; p.wave = (uint32_t)TONE_H2[k];
+    p.pinc0 = pitch_inc(cents); p.pinc1 = pitch_inc(cents + 1200);
+    p.fmode = FMODE_BYPASS; p.reso = 32767;
+    p.attack = env_attack_ms(6); p.decay = env_decay_ms(1000); p.sustain = 32768;
+    p.release = env_release_ms(30);
+    p.amp = (uint32_t)amp; p.pan = c_pan_rand(c, 3000);
+    p.send_rev = 9000; p.send_echo = 2500;
+    voice_setup(O.tone_v, &p);
+    trigger(c, O.tone_v, cents, SEC(3));
+    int32_t gate = TONE_GATE[k];
+    O.tone_off = gate - gate / 3 + prng_range(&c->r_rhythm, 0, gate * 2 / 3);   /* +/-33% */
+    if (k == TONE_HIGH) hi_start(c);
 }
 
 /* ------------------------------------------------------- vent hiss / clunk */
@@ -394,67 +293,81 @@ static void tone_tick(comp_t *c)
 static void vent_tick(comp_t *c)
 {
     if (O.vent_off > 0 && --O.vent_off == 0) off(c, O.vent_v);
-    if (--O.vent_next > 0) return;
-    O.vent_next = wait_ms(c, 200000, 70000, 30000);
+    if (!SOLO_ON(SOLO_HISS) || --O.vent_next > 0) return;
+    O.vent_next = wait_ms(c, HISS_CALM_MS, HISS_BUSY_MS);
     if (role(c, &O.vent_v) < 0) return;
     vparams_t p = {0};
-    p.algo = ALGO_NOISE; p.noise = NOISE_PINK; p.fmode = FMODE_LP;    /* LP: 12 dB/oct keeps it out of the top octave */
-    p.cutoff = svf_coef_hz((uint32_t)prng_range(&c->r_timbre, 2500, 4000)); p.reso = 26000;
-    p.attack = env_attack_ms((uint32_t)prng_range(&c->r_timbre, 150, 500));
+    p.algo = ALGO_NOISE; p.noise = NOISE_PINK; p.fmode = FMODE_LP;
+    p.cutoff = svf_coef_hz(5750); p.reso = 6550;           /* shape fitted to the clip's octave bands */
+    p.attack = env_attack_ms(HISS_ATTACK_MS);
     p.decay = env_decay_ms(1000); p.sustain = 32768;
-    p.release = env_release_ms((uint32_t)prng_range(&c->r_timbre, 500, 1000));
-    p.amp = (uint32_t)prng_range(&c->r_timbre, 2500, 4000);
-    p.pan = c_pan_rand(c, 4000); p.send_rev = 9000;
+    p.release = env_release_ms(HISS_RELEASE_MS);
+    p.amp = (uint32_t)event_amp(c, 4000);
+    p.pan = c_pan_rand(c, 2000); p.send_rev = 9000;
     voice_setup(O.vent_v, &p);
     trigger(c, O.vent_v, 0, SEC(5));
-    O.vent_off = prng_range(&c->r_rhythm, 600, 1400);
+    int32_t len = HISS_LEN_MS;
+    O.vent_off = len - len / 4 + prng_range(&c->r_rhythm, 0, len / 2);    /* +/-25% */
 }
+
+/* clunk: a heavy low thump. The clip's is modal (a metal structure ringing), so it is rebuilt from sine pairs
+ * whose levels set each octave band (62 / 100+128 / 190+250 / 420 / 800 / 1700 Hz), plus a noise knock at 2.5-5 kHz. */
+#define CLUNK_VOICES 4
+static const int32_t CLUNK_C0[CLUNK_VOICES]  = {4335, 4762, 5921, 9240};
+static const int32_t CLUNK_C1[CLUNK_VOICES]  = {3507, 5446, 6819, 7935};
+static const int32_t CLUNK_W[CLUNK_VOICES]   = {7685, 28255, 17643, 17599};      /* osc1 level re osc0 */
+static const int32_t CLUNK_AMP[CLUNK_VOICES] = {11743, 11743, 10126, 2213};   /* HUM_REF_MEAN * 5.86 (+15.4 dB re the hum) * band share */
+#define CLUNK_KNOCK_AMP 1200
 
 static void clunk_tick(comp_t *c)
 {
-    if (O.clunk_off > 0 && --O.clunk_off == 0) { off(c, O.clunk_v[0]); off(c, O.clunk_v[1]); }
-    if (--O.clunk_next > 0) return;
-    O.clunk_next = wait_ms(c, 180000, 60000, 20000);
+    if (O.clunk_off > 0 && --O.clunk_off == 0)
+        for (int i = 0; i <= CLUNK_VOICES; i++) off(c, O.clunk_v[i]);
+    if (!SOLO_ON(SOLO_CLUNK) || --O.clunk_next > 0) return;
+    O.clunk_next = wait_ms(c, CLUNK_CALM_MS, CLUNK_BUSY_MS);
     uint16_t pan = c_pan_rand(c, 2500);
-    if (role(c, &O.clunk_v[0]) >= 0) {                    /* falling low sine: the weight */
+    int32_t w = prng_range(&c->r_timbre, -32768, 32767);           /* one level draw: the spectral shape is fixed */
+    for (int i = 0; i < CLUNK_VOICES; i++) {
+        if (role(c, &O.clunk_v[i]) < 0) continue;
         vparams_t q = {0};
-        int32_t cents = prng_range(&c->r_timbre, 2900, 3500);            /* ~45-60 Hz */
         q.algo = ALGO_SUB; q.fmode = FMODE_BYPASS; q.reso = 32767;
-        q.pinc0 = pitch_inc(cents);
-        q.penv = pitch_inc(cents + 1200) - pitch_inc(cents);              /* starts an octave up */
-        q.mod_decay = env_decay_ms(90);
-        q.attack = env_attack_ms(1); q.decay = env_decay_ms(450); q.sustain = 0;
-        q.release = env_release_ms(300);
-        q.amp = (uint32_t)prng_range(&c->r_timbre, 10000, 15000);
+        q.pinc0 = pitch_inc(CLUNK_C0[i]); q.pinc1 = pitch_inc(CLUNK_C1[i]);
+        q.wave = (uint32_t)CLUNK_W[i];
+        q.attack = env_attack_ms(CLUNK_ATTACK_MS); q.decay = env_decay_ms(1000); q.sustain = 32768;
+        q.release = env_release_ms(CLUNK_RELEASE_MS);
+        q.amp = (uint32_t)mod_q15(CLUNK_AMP[i], w, 16000);
         q.pan = pan; q.send_rev = 9000;
-        voice_setup(O.clunk_v[0], &q);
-        trigger(c, O.clunk_v[0], cents, SEC(3));
+        voice_setup(O.clunk_v[i], &q);
+        trigger(c, O.clunk_v[i], CLUNK_C0[i], SEC(5));
     }
-    if (role(c, &O.clunk_v[1]) >= 0) {                    /* dark noise: the impact */
+    if (role(c, &O.clunk_v[CLUNK_VOICES]) >= 0) {                   /* the knock */
         vparams_t q = {0};
-        q.algo = ALGO_NOISE; q.noise = NOISE_PINK; q.fmode = FMODE_LP;
-        q.cutoff = svf_coef_hz((uint32_t)prng_range(&c->r_timbre, 250, 500)); q.reso = 20000;
-        q.attack = env_attack_ms(1); q.decay = env_decay_ms(160); q.sustain = 0;
-        q.release = env_release_ms(120);
-        q.amp = (uint32_t)prng_range(&c->r_timbre, 7000, 11000);
-        q.pan = pan; q.send_rev = 10000;
-        voice_setup(O.clunk_v[1], &q);
-        trigger(c, O.clunk_v[1], 0, SEC(3));
+        q.algo = ALGO_NOISE; q.noise = NOISE_WHITE; q.fmode = FMODE_BP;
+        q.cutoff = svf_coef_hz(3500); q.reso = 9000;
+        q.attack = env_attack_ms(CLUNK_ATTACK_MS); q.decay = env_decay_ms(1000); q.sustain = 32768;
+        q.release = env_release_ms(CLUNK_RELEASE_MS);
+        q.amp = (uint32_t)mod_q15(CLUNK_KNOCK_AMP, w, 16000);
+        q.pan = pan; q.send_rev = 9000;
+        voice_setup(O.clunk_v[CLUNK_VOICES], &q);
+        trigger(c, O.clunk_v[CLUNK_VOICES], 0, SEC(5));
     }
-    O.clunk_off = 30;
+    int32_t len = CLUNK_LEN_MS;
+    O.clunk_off = len - len / 5 + prng_range(&c->r_rhythm, 0, len * 2 / 5);     /* +/-20% */
 }
 
 /* ------------------------------------------------------------------- hum */
 
+/* one steady partial set; re-articulated now and then (crossfade) so no voice runs for hours */
 static void hum_start(comp_t *c)
 {
-    for (int i = 0; i < 7; i++) {
+    if (SOLO_ON(SOLO_HUM))
+    for (int i = 0; i < MOTHER_HUM_VOICES; i++) {
         if (role(c, &O.hum_v[i]) < 0) continue;
         vparams_t p = {0};
         p.algo = ALGO_SUB;
-        p.pinc0 = pitch_inc(HUM_CENTS[i]);
-        if (i == 0) { p.pinc1 = pitch_inc(HUM_CENTS[i] + 1200); p.wave = 4100; }   /* 263.8 Hz harmonic, -18 dB */
-        else { p.pinc1 = pitch_inc(HUM_CENTS[i] + prng_range(&c->r_timbre, 3, 8)); p.wave = 9000; }  /* slow beating */
+        p.pinc0 = pitch_inc(HUM_C0[i]);
+        p.pinc1 = pitch_inc(HUM_C1[i]);
+        p.wave = (uint32_t)HUM_W[i];
         p.vib_rate = (uint32_t)prng_range(&c->r_timbre, 600, 1400) * 89478u / 1000u;     /* ~1 Hz wobble */
         p.vib_depth = 60;
         p.fmode = FMODE_BYPASS; p.reso = 32767;
@@ -465,18 +378,17 @@ static void hum_start(comp_t *c)
         p.send_rev = 5000;
         p.slew = slew_code(5000);
         voice_setup(O.hum_v[i], &p);
-        trigger(c, O.hum_v[i], HUM_CENTS[i], MIN(40));
+        trigger(c, O.hum_v[i], HUM_C0[i], MIN(40));
     }
-    if (role(c, &O.rumble_v) >= 0) {                      /* the clip's hum sits on a noisy floor */
+    if (SOLO_ON(SOLO_ROOM) && role(c, &O.room_v) >= 0) {   /* room tone: faint, steady, never swells */
         vparams_t p = {0};
-        p.algo = ALGO_NOISE; p.noise = NOISE_PINK; p.fmode = FMODE_BP;
-        p.cutoff = svf_coef_hz(110); p.reso = 22000;
+        p.algo = ALGO_NOISE; p.noise = NOISE_PINK; p.fmode = FMODE_LP;
+        p.cutoff = svf_coef_hz(1800); p.reso = 20000;
         p.attack = env_attack_ms(6000); p.decay = env_decay_ms(1000); p.sustain = 32768;
         p.release = env_release_ms(6000);
-        p.amp = (uint32_t)mul_q15(3000, O.hum_g); p.pan = 16384; p.send_rev = 5000;
-        p.slew = slew_code(5000);
-        voice_setup(O.rumble_v, &p);
-        trigger(c, O.rumble_v, 0, MIN(40));
+        p.amp = 120; p.pan = 16384; p.send_rev = 5000;
+        voice_setup(O.room_v, &p);
+        trigger(c, O.room_v, 0, MIN(40));
     }
     O.hum_left = prng_range(&c->r_form, MIN(20), MIN(30));
     O.hum_next = 6000;
@@ -486,27 +398,21 @@ static void hum_tick(comp_t *c)
 {
     if (--O.hum_left <= 0) { hum_start(c); return; }
     if (--O.hum_next > 0) return;
-    /* slow builds and recessions over tens of seconds (~18 dB of range; the clip's hum rises further, but
-     * a deeper floor lets every other event jump out);
-     * louder when the system is busy */
+    /* slow builds and recessions over tens of seconds (~18 dB of range, as in the clip); louder when busy.
+     * The partials move together: the spectral shape is fixed. */
     int32_t g = clampi(prng_range(&c->r_timbre, 4000, 30000) + mul_q15(O.activity - AQ(0.5), 12000), 3000, 32767);
     uint32_t slew = (uint32_t)prng_range(&c->r_rhythm, 8000, 20000);
-    for (int i = 0; i < 7; i++) {
+    for (int i = 0; i < MOTHER_HUM_VOICES; i++) {
         if (!owned(c, O.hum_v[i])) continue;
-        int32_t amp = mul_q15(HUM_AMP[i], g);
-        amp = mod_q15(amp, prng_range(&c->r_timbre, -32768, 32767), 4900);   /* +/-15% per partial */
         hal_vwrite((unsigned)O.hum_v[i], VR_SLEW, slew_code(slew));
-        hal_vwrite((unsigned)O.hum_v[i], VR_AMP, (uint32_t)amp);
+        hal_vwrite((unsigned)O.hum_v[i], VR_AMP, (uint32_t)mul_q15(HUM_AMP[i], g));
     }
     O.hum_g = g;
-    if (owned(c, O.rumble_v)) {
-        hal_vwrite((unsigned)O.rumble_v, VR_SLEW, slew_code(slew));
-        hal_vwrite((unsigned)O.rumble_v, VR_AMP, (uint32_t)mul_q15(3000, g));
-    }
     O.hum_next = (int32_t)slew + prng_range(&c->r_rhythm, 0, 5000);
 }
 
 /* --------------------------------------------------------- motion tracker */
+/* NOT IN THE CLIP: kept by decision as a very rare event (~1-4 h apart). Not tuned to the clip. */
 
 static void ping(comp_t *c)
 {
@@ -554,7 +460,7 @@ static void tracker_tick(comp_t *c)
 
 static void maybe_alert(comp_t *c)
 {
-    if (O.alert) return;
+    if (O.alert || !SOLO_ON(SOLO_TRACK)) return;
     /* very rare: mean ~4.5 h between alerts, ~1.1 h when the shared tension is high */
     int32_t t = (c->wx.out[W_TENSION] + 32768) >> 1;
     uint32_t p = (uint32_t)clampi(1 + t / 10923, 1, 4);               /* per 250 ms, /65536 */
@@ -574,33 +480,25 @@ static void mother_start(comp_t *c)
 {
     O.act_walk = 0;
     O.activity = AQ(0.45);
-    for (int i = 0; i < 2; i++) { O.flow_v[i] = -1; O.relay_v[i] = -1; O.therm_v[i] = -1; O.clunk_v[i] = -1; }
-    O.gurgle_v = O.servo_v = O.drive_v = O.seek_v = O.ping_v = -1;
-    O.chirr_v = O.tone_v = O.vent_v = O.rumble_v = -1;
+    for (int i = 0; i < 2; i++) { O.flow_v[i] = -1; O.chirr_v[i] = -1; }
+    for (int i = 0; i <= CLUNK_VOICES; i++) O.clunk_v[i] = -1;
+    O.gurgle_v = O.ping_v = -1;
+    O.tone_v = O.vent_v = O.room_v = -1;
     O.chirr_left = 0; O.chirr_off = O.tone_off = O.vent_off = O.clunk_off = 0;
-    O.chirr_next = prng_range(&c->r_rhythm, 4000, 15000);
-    O.tone_next = prng_range(&c->r_rhythm, 8000, 25000);
-    O.vent_next = prng_range(&c->r_rhythm, 30000, 120000);
-    O.clunk_next = prng_range(&c->r_rhythm, 20000, 90000);
-    for (int i = 0; i < 7; i++) O.hum_v[i] = -1;
-    O.rtick_v = -1;
-    O.rtick_off = 0;
+    O.hi_block = 0;
+    O.chirr_next = SOLO_PACE(prng_range(&c->r_rhythm, 30000, 90000));
+    O.tone_next = SOLO_PACE(prng_range(&c->r_rhythm, 20000, 60000));
+    O.vent_next = SOLO_PACE(prng_range(&c->r_rhythm, 60000, 180000));
+    O.clunk_next = SOLO_PACE(prng_range(&c->r_rhythm, 90000, 240000));
+    for (int i = 0; i < MOTHER_HUM_VOICES; i++) O.hum_v[i] = -1;
     O.hum_g = 16384;
     hum_start(c);
-    flow_start(c, 0);
-    flow_start(c, 1);
+#if MOTHER_PIPE_FLOW
     O.gurgle_left = 0;
     O.gurgle_next = prng_range(&c->r_rhythm, 5000, 20000);
-    O.relay_left = 0;
-    O.relay_off = O.relay_bounce = 0;
-    O.relay_next = prng_range(&c->r_rhythm, 2000, 8000);
-    O.servo_phase = 0;
-    O.servo_next = prng_range(&c->r_rhythm, 3000, 12000);
-    O.drive_phase = 0;
-    O.seek_off = 0;
-    O.drive_next = prng_range(&c->r_rhythm, 15000, 60000);
-    O.therm_i = 0;
-    O.therm_next = prng_range(&c->r_rhythm, 1000, 5000);
+    if (SOLO_ON(SOLO_FLOW)) { flow_start(c, 0); flow_start(c, 1); }
+#endif
+    O.relay_left = O.drive_phase = 0;
     O.alert = 0;
     O.ping_off = 0;
 }
@@ -613,16 +511,17 @@ static void mother_tick(comp_t *c)
                             O.act_walk + (c->density - 3) * 2500, 0, 32767);
         maybe_alert(c);
     }
-    if (O.gurgle_step > 0 && --O.gurgle_step == 0) off(c, O.gurgle_v);
+    if (O.hi_block > 0) O.hi_block--;
     hum_tick(c);
-    rtick_tick(c);
-    flow_tick(c, 0);
-    flow_tick(c, 1);
-    gurgle_tick(c);
-    relay_tick(c);
-    servo_tick(c);
-    drive_tick(c);
-    therm_tick(c);
+#if MOTHER_PIPE_FLOW
+    if (SOLO_ON(SOLO_FLOW)) {
+        if (O.gurgle_step > 0 && --O.gurgle_step == 0) off(c, O.gurgle_v);
+        flow_tick(c, 0);
+        flow_tick(c, 1);
+        gurgle_tick(c);
+    }
+#endif
+    O.relay_left = O.chirr_left > 0;                      /* status screen: "RELAY BANK" shows a chirr */
     chirr_tick(c);
     tone_tick(c);
     vent_tick(c);
@@ -641,6 +540,9 @@ static void mother_fx(const comp_t *c, fxset_t *f)
     f->echo_len_l = 11040; f->echo_len_r = 14880;           /* 230 / 310 ms: hollow sonar */
     f->trim = TRIM;
     f->dry = 32768;
+#ifdef AP_HOST_SOLO
+    if (g_mother_solo) { f->rev_wet = 0; f->echo_wet = 0; f->echo_to_rev = 0; }   /* solo renders are dry */
+#endif
 }
 
 const mode_ops_t MODE_MOTHER_OPS = {"MOTHER", mother_start, mother_tick, mother_event, mother_fx};

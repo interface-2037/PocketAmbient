@@ -15,6 +15,9 @@
  *   --no-autostart             don't press A at the start
  *   --fade-end                 press A 4 s before the end so the file ends in silence
  *   --from SEC                 render from 0 but only write audio from SEC on (listening excerpts)
+ *   --solo NAME[,NAME]         MOTHER only, host-only: render just these sounds, dry, with their events speeded up:
+ *                              hum room chirr hiss clunk flow tracker tone tone432 tone492 tone700 tone750 tone910 tone1950
+ *   --solo-div N               with --solo: divide every MOTHER wait by N (default 20)
  *   --vectors PREFIX           RTL golden vectors: PREFIX_writes.txt (sample type idx val, hex)
  *                              and PREFIX_bus.txt (per sample: voice bus l r rev echo, then out l r)
  */
@@ -27,6 +30,27 @@
 #include "../fw/hal/hal_model.h"
 #include "../fw/composer/composer.h"
 #include "setscript.h"
+
+/* MOTHER solo option (fw/composer/mode_mother.c, compiled in with -DAP_HOST_SOLO) */
+uint32_t g_mother_solo, g_mother_solo_div = 20;
+static uint32_t solo_mask(const char *list)
+{
+    static const struct { const char *n; uint32_t m; } T[] = {
+        {"hum", 1u << 0}, {"room", 1u << 1}, {"chirr", 1u << 2}, {"hiss", 1u << 3}, {"clunk", 1u << 4},
+        {"flow", 1u << 5}, {"tracker", 1u << 6}, {"tone", 0x3F00u}, {"tone432", 1u << 8}, {"tone492", 1u << 9},
+        {"tone700", 1u << 10}, {"tone750", 1u << 11}, {"tone910", 1u << 12}, {"tone1950", 1u << 13}};
+    char buf[256];
+    strncpy(buf, list, sizeof buf - 1);
+    buf[sizeof buf - 1] = 0;
+    uint32_t m = 0;
+    for (char *tok = strtok(buf, ","); tok; tok = strtok(NULL, ",")) {
+        unsigned i;
+        for (i = 0; i < sizeof T / sizeof T[0]; i++)
+            if (!strcmp(tok, T[i].n)) { m |= T[i].m; break; }
+        if (i == sizeof T / sizeof T[0]) { fprintf(stderr, "unknown --solo sound '%s'\n", tok); exit(2); }
+    }
+    return m;
+}
 
 typedef struct { uint64_t tick; uint32_t mask; } press_t;
 static press_t g_press[4096];
@@ -205,6 +229,8 @@ int main(int argc, char **argv)
         else if (ARG("--tick-start")) tick0 = strtoull(v, NULL, 0);
         else if (ARG("--from")) from_ms = parse_ms(v);
         else if (ARG("--vectors")) vec_prefix = v;
+        else if (ARG("--solo")) g_mother_solo = solo_mask(v);
+        else if (ARG("--solo-div")) g_mother_solo_div = (uint32_t)strtoul(v, NULL, 0);
         else if (ARG("--dbg-mute")) g_sm.dbg_mute_algo = (uint32_t)strtoul(v, NULL, 0);
         else if (!strcmp(a, "--no-autostart")) autostart = 0;
         else if (!strcmp(a, "--fade-end")) fade_end = 1;

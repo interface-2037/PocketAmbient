@@ -113,50 +113,35 @@ typedef struct {
     uint32_t wow_ph, wow_inc;
 } hush_t;
 
+#define MOTHER_HUM_VOICES 5
 typedef struct {
     int32_t  activity;              /* system_activity, Q15: wanders slowly */
     int32_t  act_walk;
-    /* machinery hum (partials measured from the reference clip) */
-    int      hum_v[7];
+    /* machinery hum: one steady partial set measured from the reference clip (docs/MOTHER_REFERENCE.md) */
+    int      hum_v[MOTHER_HUM_VOICES];
     int32_t  hum_next, hum_left;
-    int      rumble_v;              /* low noise rumble under the partials */
     int32_t  hum_g;                 /* current hum level, Q15 */
-    /* readout ticks that ride along with the chirrs */
-    int      rtick_v;
-    int32_t  rtick_next, rtick_off;
-    /* coolant / pipe flow beds and gurgles */
+    int      room_v;                /* room tone: the faint floor under everything */
+    /* coolant / pipe flow beds and gurgles (kept only if they do not worsen the octave bands) */
     int      flow_v[2];
     int32_t  flow_next[2], flow_left[2];
     int      gurgle_v;
     int32_t  gurgle_next, gurgle_step;
     uint8_t  gurgle_left;
-    /* relays: close + bounce double clicks in small clusters */
-    int      relay_v[2];
-    int32_t  relay_next, relay_bounce, relay_off;
-    uint8_t  relay_left;
-    /* servo whine */
-    int      servo_v;
-    int32_t  servo_next, servo_t;
-    int32_t  servo_lo, servo_hi;
-    uint8_t  servo_phase;
-    /* disk / tape drive: spin-up whir, seek ticks, spin-down */
-    int      drive_v, seek_v;
-    int32_t  drive_next, drive_t, seek_next, seek_off;
-    uint8_t  drive_phase;
-    int16_t  seek_left;
-    /* thermal ticks */
-    int      therm_v[2];
-    uint8_t  therm_i;
-    int32_t  therm_next;
-    /* data beeps: chirrs (sine pulses 20/s, fading out) and single quiet tones */
-    int      chirr_v, tone_v;
-    int32_t  chirr_next, chirr_off, chirr_cents[2], chirr_amp;
+    uint8_t  relay_left, drive_phase;   /* status-screen rows only: the relay and drive sounds were cut (D66) */
+    /* data chirr: 2.63 kHz sine pulses fading out; v[1] carries the 3rd harmonic */
+    int      chirr_v[2];
+    int32_t  chirr_next, chirr_off, chirr_cents, chirr_amp;
     int16_t  chirr_left, chirr_n;
+    /* single tones (430 / 490 / 700 / 750 / 910 / 1950 Hz) */
+    int      tone_v;
     int32_t  tone_next, tone_off;
-    /* vent hiss and heavy clunks */
-    int      vent_v, clunk_v[2];
+    /* ms until a sound above ~1.5 kHz (chirr, the 1.95 kHz tone) may start again */
+    int32_t  hi_block;
+    /* vent hiss and clunks */
+    int      vent_v, clunk_v[5];
     int32_t  vent_next, vent_off, clunk_next, clunk_off;
-    /* motion tracker */
+    /* motion tracker: not in the clip, kept by decision */
     int      ping_v;
     int32_t  ping_next, ping_off, distance, approach, close_ms;
     uint8_t  alert;

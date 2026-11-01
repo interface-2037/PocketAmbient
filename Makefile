@@ -42,7 +42,7 @@ $(BUILD):
 	mkdir -p $(BUILD)
 
 $(RENDER): model/render.c $(COMPOSER) $(MODEL) $(HEADERS) | $(BUILD)
-	$(CC) $(CFLAGS) -o $@ model/render.c $(COMPOSER) $(MODEL)
+	$(CC) $(CFLAGS) -DAP_HOST_SOLO -o $@ model/render.c $(COMPOSER) $(MODEL)
 
 $(TESTS): tests/test_main.c $(wildcard tests/*.c) $(COMPOSER) $(MODEL) $(HEADERS) | $(BUILD)
 	$(CC) $(CFLAGS) -Itests -o $@ $(wildcard tests/*.c) $(COMPOSER) $(MODEL)
