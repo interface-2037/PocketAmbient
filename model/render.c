@@ -16,7 +16,7 @@
  *   --fade-end                 press A 4 s before the end so the file ends in silence
  *   --from SEC                 render from 0 but only write audio from SEC on (listening excerpts)
  *   --solo NAME[,NAME]         MOTHER only, host-only: render just these sounds, dry, with their events speeded up:
- *                              hum room chirr hiss clunk flow tracker tone tone432 tone492 tone700 tone750 tone910 tone1950
+ *                              hum room chirr hiss clunk flow tracker bed readout tone tone432 tone492 tone700 tone750 tone910 tone1950
  *   --solo-div N               with --solo: divide every MOTHER wait by N (default 20)
  *   --vectors PREFIX           RTL golden vectors: PREFIX_writes.txt (sample type idx val, hex)
  *                              and PREFIX_bus.txt (per sample: voice bus l r rev echo, then out l r)
@@ -37,7 +37,7 @@ static uint32_t solo_mask(const char *list)
 {
     static const struct { const char *n; uint32_t m; } T[] = {
         {"hum", 1u << 0}, {"room", 1u << 1}, {"chirr", 1u << 2}, {"hiss", 1u << 3}, {"clunk", 1u << 4},
-        {"flow", 1u << 5}, {"tracker", 1u << 6}, {"tone", 0x3F00u}, {"tone432", 1u << 8}, {"tone492", 1u << 9},
+        {"flow", 1u << 5}, {"tracker", 1u << 6}, {"bed", 1u << 7}, {"readout", 1u << 14}, {"tone", 0x3F00u}, {"tone432", 1u << 8}, {"tone492", 1u << 9},
         {"tone700", 1u << 10}, {"tone750", 1u << 11}, {"tone910", 1u << 12}, {"tone1950", 1u << 13}};
     char buf[256];
     strncpy(buf, list, sizeof buf - 1);

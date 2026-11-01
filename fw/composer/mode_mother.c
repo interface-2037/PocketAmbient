@@ -23,7 +23,7 @@
 
 #define O (c->m.o)
 #define O_BUDGET 24
-#define TRIM     28500               /* loudness calibration (-21.5 LUFS): events are loud against the hum, as in the clip */
+#define TRIM     20000               /* loudness calibration (-21.5 LUFS): events are loud against the hum, as in the clip */
 #define AQ(x)    ((int32_t)((x) * 32768))
 
 /* ---- placement: mean interval (ms) at calm (zero activity) and busy (full activity) system activity.
@@ -36,11 +36,22 @@
 #define HISS_BUSY_MS    180000
 #define CLUNK_CALM_MS   720000       /* clunk: every 5-12 min */
 #define CLUNK_BUSY_MS   300000
+#define READOUT_CALM_MS 420000       /* readout bursts: every 2.5-7 min */
+#define READOUT_BUSY_MS 150000
 #define HIGH_REFRACT_MS  90000       /* chirr / 1.95 kHz tone: at least this long between starts */
 #define HIGH_CENTS         9300      /* ~1.8 kHz: "high" for the refractory rule and its test */
 
 /* ---- levels. Q15 voice amplitudes derive from one reference: the hum's strongest partial (HUM_REF at the
  * mean swell). Other sounds are the clip's level relative to the hum, in dB, from the catalog. ---- */
+/* mid-register bed: two wide noise bands under the hum (the whole-mix check needs the clip's 0.3-5 kHz energy) */
+#define BED_HZ_A   2150             /* pink noise through a resonant 2nd-order low-pass: body to ~3 kHz, steep above (keeps HF low) */
+#define BED_HZ_B   2150
+#define BED_RESO   5500
+#define BED_AIR_HZ   6500
+#define BED_AIR_RESO 3000
+#define BED_AIR_AMP   0
+#define BED_AMP_A  3900
+#define BED_AMP_B  3900
 #define HUM_REF          9000        /* voice amp of a 0 dB partial at full hum level (g = 1.0) */
 #define HUM_REF_MEAN     4000        /* ... at the mean swell: the level everything else is measured against */
 #define CHIRR_MARGIN_DB  3           /* the chirr sits this far below the clip's level re the hum (it was piercing) */
@@ -74,6 +85,7 @@ static const int32_t TONE_GATE[TONE_N] = {936, 303, 204, 281, 300, 83};
 #define HISS_ATTACK_MS   310         /* envelope times: the rise 25-75% takes 145 ms in the clip */
 #define HISS_RELEASE_MS  580         /* ... and the fall 75-25% takes 92 ms */
 #define HISS_LEN_MS     1700
+#define HISS_LP_HZ      3500         /* 5750 fits the clip's >10 kHz band but fails the analyzer's -50 dB HF limit */
 #define HISS_AMP        4800
 #define CLUNK_ATTACK_MS  200
 #define CLUNK_RELEASE_MS 2700        /* the clip's fall 75-25% takes 435 ms */
@@ -90,6 +102,8 @@ extern uint32_t g_mother_solo, g_mother_solo_div;
 #define SOLO_CLUNK  (1u << 4)
 #define SOLO_FLOW   (1u << 5)
 #define SOLO_TRACK  (1u << 6)
+#define SOLO_BED    (1u << 7)
+#define SOLO_READOUT (1u << 14)
 #define SOLO_TONE0  8                /* bits 8..13 = tone types 0..5 */
 #define SOLO_ON(bit) (g_mother_solo == 0 || (g_mother_solo & (bit)))
 #define SOLO_PACE(ms) ((int32_t)(g_mother_solo ? (ms) / (int32_t)(g_mother_solo_div ? g_mother_solo_div : 1) : (ms)))
@@ -103,6 +117,8 @@ extern uint32_t g_mother_solo, g_mother_solo_div;
 #define SOLO_CLUNK 0
 #define SOLO_FLOW 0
 #define SOLO_TRACK 0
+#define SOLO_BED 0
+#define SOLO_READOUT 0
 #define SOLO_TONE0 0
 #endif
 
@@ -252,6 +268,61 @@ static void chirr_tick(comp_t *c)
     else O.chirr_next = wait_ms(c, CHIRR_CALM_MS, CHIRR_BUSY_MS);
 }
 
+/* ---------------------------------------------------------- readout bursts */
+
+/* The clip's pulsed multi-tone data readout (14.3-16.7 s): 18.7 pulses per second of 750 / 918 Hz tones
+ * with their harmonics over a noise burst, swelling and fading over 1-2.5 s. Everything stays below
+ * 1.5 kHz, so it is not a "high" sound for the refractory rule. */
+#define READOUT_LV      9000         /* voice amp of the 750 Hz tone; recalibrated by measurement */
+#define READOUT_NOISE_Q15 24000      /* noise burst level re the tone */
+static void readout_tick(comp_t *c)
+{
+    if (O.ro_off > 0 && --O.ro_off == 0) for (int i = 0; i < 3; i++) off(c, O.ro_v[i]);
+    if (!SOLO_ON(SOLO_READOUT) || --O.ro_next > 0) return;
+    if (O.ro_left <= 0) {                                 /* start a burst */
+        for (int i = 0; i < 3; i++) if (role(c, &O.ro_v[i]) < 0) { O.ro_next = 2000; return; }
+        uint16_t pan = c_pan_rand(c, 3000);
+        static const int32_t C0[2] = {7823, 8173}, C1[2] = {9023, 8608};
+        for (int i = 0; i < 2; i++) {                     /* two tones: 750 (+1500) and 918 (+1180) Hz */
+            vparams_t p = {0};
+            p.algo = ALGO_SUB; p.wave = 16000;
+            p.pinc0 = pitch_inc(C0[i]); p.pinc1 = pitch_inc(C1[i]);
+            p.fmode = FMODE_BYPASS; p.reso = 32767;
+            p.attack = env_attack_ms(2); p.decay = env_decay_ms(1000); p.sustain = 32768;
+            p.release = env_release_ms(4);
+            p.amp = 0; p.pan = pan; p.send_rev = 9000; p.send_echo = 2500;
+            p.slew = slew_code(1);
+            voice_setup(O.ro_v[i], &p);
+        }
+        vparams_t q = {0};                                /* the noise burst under each pulse */
+        q.algo = ALGO_NOISE; q.noise = NOISE_PINK; q.fmode = FMODE_LP;
+        q.cutoff = svf_coef_hz(2000); q.reso = 8000;
+        q.attack = env_attack_ms(2); q.decay = env_decay_ms(1000); q.sustain = 32768;
+        q.release = env_release_ms(4);
+        q.amp = 0; q.pan = pan; q.send_rev = 9000;
+        q.slew = slew_code(1);
+        voice_setup(O.ro_v[2], &q);
+        O.ro_n = O.ro_left = (int16_t)prng_range(&c->r_rhythm, 24, 48);
+        O.ro_amp = event_amp(c, 32768 * READOUT_LV / HUM_REF_MEAN);
+    }
+    if (owned(c, O.ro_v[0]) && owned(c, O.ro_v[1]) && owned(c, O.ro_v[2])) {
+        int32_t k = O.ro_n - O.ro_left;                   /* swell and fade: a parabola over the pulses */
+        int32_t sh = ((k + 1) * (O.ro_n - k) * 4 * 32768) / ((O.ro_n + 1) * (O.ro_n + 1));
+        int32_t w = prng_range(&c->r_timbre, -32768, 32767);
+        int32_t amp = clampi(mod_q15(mul_q15(O.ro_amp, sh), w, 6000), 0, 32767);
+        hal_vwrite((unsigned)O.ro_v[0], VR_AMP, (uint32_t)amp);
+        hal_vwrite((unsigned)O.ro_v[1], VR_AMP, (uint32_t)mul_q15(amp, 20000));
+        hal_vwrite((unsigned)O.ro_v[2], VR_AMP, (uint32_t)mul_q15(amp, READOUT_NOISE_Q15));
+        int32_t tp = prng_range(&c->r_timbre, 7700, 7940);   /* trace pitch only (varies, so bursts never look repeated) */
+        trigger(c, O.ro_v[0], tp, SEC(2));
+        trigger(c, O.ro_v[1], tp, SEC(2));
+        trigger(c, O.ro_v[2], tp, SEC(2));
+        O.ro_off = 24 + prng_range(&c->r_rhythm, -3, 3);
+    }
+    if (--O.ro_left > 0) O.ro_next = prng_range(&c->r_rhythm, 49, 58);
+    else O.ro_next = wait_ms(c, READOUT_CALM_MS, READOUT_BUSY_MS);
+}
+
 /* ------------------------------------------------------------ single tones */
 
 
@@ -304,7 +375,7 @@ static void vent_tick(comp_t *c)
         if (role(c, &O.vent_v[i]) < 0) continue;
         vparams_t p = {0};
         p.algo = ALGO_NOISE; p.noise = NOISE_PINK; p.fmode = FMODE_LP;
-        p.cutoff = svf_coef_hz(5750); p.reso = 6550;           /* shape fitted to the clip's octave bands */
+        p.cutoff = svf_coef_hz(HISS_LP_HZ); p.reso = 6550;       /* shape fitted to the clip's octave bands, then pulled down for the HF limit */
         p.attack = env_attack_ms(HISS_ATTACK_MS);
         p.decay = env_decay_ms(1000); p.sustain = 32768;
         p.release = env_release_ms(HISS_RELEASE_MS);
@@ -321,7 +392,7 @@ static void vent_tick(comp_t *c)
 /* clunk: a heavy low thump. The clip's is modal (a metal structure ringing), so it is rebuilt from sine pairs
  * whose levels set each octave band (62 / 100+128 / 190+250 / 420 / 800 / 1700 Hz), plus a noise knock at 2.5-5 kHz. */
 #define CLUNK_VOICES 6
-#define CLUNK_AIR_AMP 900
+#define CLUNK_AIR_AMP 200
 static const int32_t CLUNK_C0[CLUNK_VOICES]  = {4335, 4762, 5921, 9240, 10388, 11562};
 static const int32_t CLUNK_C1[CLUNK_VOICES]  = {3507, 5446, 6819, 7935, 10847, 11562};
 static const int32_t CLUNK_W[CLUNK_VOICES]   = {7685, 28255, 17643, 17599, 32768, 0};      /* osc1 level re osc0 */
@@ -397,6 +468,31 @@ static void hum_start(comp_t *c)
         p.amp = 200; p.pan = 16384; p.send_rev = 5000;
         voice_setup(O.room_v, &p);
         trigger(c, O.room_v, 0, MIN(40));
+    }
+    if (SOLO_ON(SOLO_BED)) {                              /* mid-register bed: the 0.3-5 kHz air of a busy room */
+        static const int32_t HZ[2] = {BED_HZ_A, BED_HZ_B};
+        static const int32_t AMP[2] = {BED_AMP_A, BED_AMP_B};
+        for (int i = 0; i < 2; i++) {
+            if (role(c, &O.bed_v[i]) < 0) continue;
+            vparams_t p = {0};
+            p.algo = ALGO_NOISE; p.noise = NOISE_PINK; p.fmode = FMODE_LP;
+            p.cutoff = svf_coef_hz((uint32_t)HZ[i]); p.reso = BED_RESO;
+            p.attack = env_attack_ms(6000); p.decay = env_decay_ms(1000); p.sustain = 32768;
+            p.release = env_release_ms(6000);
+            p.amp = (uint32_t)AMP[i]; p.pan = (uint32_t)(i ? 18800 : 14000); p.send_rev = 5000;
+            voice_setup(O.bed_v[i], &p);
+            trigger(c, O.bed_v[i], 0, MIN(40));
+        }
+    }
+    if (BED_AIR_AMP > 0 && SOLO_ON(SOLO_BED) && role(c, &O.bed_v[2]) >= 0) {   /* the clip's 5-12 kHz air, in a narrow band so little spills above 16 kHz */
+        vparams_t p = {0};
+        p.algo = ALGO_NOISE; p.noise = NOISE_WHITE; p.fmode = FMODE_BP;
+        p.cutoff = svf_coef_hz(BED_AIR_HZ); p.reso = BED_AIR_RESO;
+        p.attack = env_attack_ms(6000); p.decay = env_decay_ms(1000); p.sustain = 32768;
+        p.release = env_release_ms(6000);
+        p.amp = BED_AIR_AMP; p.pan = 16384; p.send_rev = 5000;
+        voice_setup(O.bed_v[2], &p);
+        trigger(c, O.bed_v[2], 0, MIN(40));
     }
     O.hum_left = prng_range(&c->r_form, MIN(20), MIN(30));
     O.hum_next = 6000;
@@ -500,6 +596,10 @@ static void mother_start(comp_t *c)
     O.vent_next = SOLO_PACE(prng_range(&c->r_rhythm, 60000, 180000));
     O.clunk_next = SOLO_PACE(prng_range(&c->r_rhythm, 90000, 240000));
     for (int i = 0; i < MOTHER_HUM_VOICES; i++) O.hum_v[i] = -1;
+    for (int i = 0; i < 3; i++) O.ro_v[i] = -1;
+    O.bed_v[0] = O.bed_v[1] = O.bed_v[2] = -1;
+    O.ro_left = 0; O.ro_off = 0;
+    O.ro_next = SOLO_PACE(prng_range(&c->r_rhythm, 40000, 150000));
     O.hum_g = 16384;
     hum_start(c);
 #if MOTHER_PIPE_FLOW
@@ -532,6 +632,7 @@ static void mother_tick(comp_t *c)
 #endif
     O.relay_left = O.chirr_left > 0;                      /* status screen: "RELAY BANK" shows a chirr */
     chirr_tick(c);
+    readout_tick(c);
     tone_tick(c);
     vent_tick(c);
     clunk_tick(c);

@@ -517,7 +517,7 @@ TEST(test_stop_switch)
                 for (size_t i = 0; i < g_ntr; i++) {
                     if (g_tr[i].kind != TR_NOTE_ON && g_tr[i].kind != TR_NOTE_OFF) continue;
                     bad += g_tr[i].a >= AP_NUM_VOICES;
-                    on_after += g_tr[i].kind == TR_NOTE_ON && g_tr[i].tick > 16000;
+                    on_after += g_tr[i].kind == TR_NOTE_ON && g_tr[i].tick >= 16000;   /* MOTHER's first sound is its hum, started with the mode */
                 }
                 const comp_t *cs = composer_state();
                 CHECK(bad == 0, "mode %u dir %d restart %d: %d out-of-range voice indices", m, dir, restart, bad);

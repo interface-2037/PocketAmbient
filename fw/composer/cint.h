@@ -141,6 +141,10 @@ typedef struct {
     /* vent hiss and clunks */
     int      vent_v[3], clunk_v[7];
     int32_t  vent_next, vent_off, clunk_next, clunk_off;
+    /* readout bursts: pulsed multi-tone data readout (clip 14.3-16.7 s), and the mid-register bed under everything */
+    int      ro_v[3], bed_v[3];
+    int32_t  ro_next, ro_off, ro_amp;
+    int16_t  ro_left, ro_n;
     /* motion tracker: not in the clip, kept by decision */
     int      ping_v;
     int32_t  ping_next, ping_off, distance, approach, close_ms;
