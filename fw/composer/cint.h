@@ -139,7 +139,7 @@ typedef struct {
     /* ms until a sound above ~1.5 kHz (chirr, the 1.95 kHz tone) may start again */
     int32_t  hi_block;
     /* vent hiss and clunks */
-    int      vent_v, clunk_v[5];
+    int      vent_v[3], clunk_v[7];
     int32_t  vent_next, vent_off, clunk_next, clunk_off;
     /* motion tracker: not in the clip, kept by decision */
     int      ping_v;

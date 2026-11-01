@@ -44,7 +44,7 @@
 #define HUM_REF          9000        /* voice amp of a 0 dB partial at full hum level (g = 1.0) */
 #define HUM_REF_MEAN     4000        /* ... at the mean swell: the level everything else is measured against */
 #define CHIRR_MARGIN_DB  3           /* the chirr sits this far below the clip's level re the hum (it was piercing) */
-#define CHIRR_LEVEL_Q15  8800        /* chirr voice amp = HUM_REF_MEAN * 10^((5.5 - CHIRR_MARGIN_DB)/20); recalibrated by measurement */
+#define CHIRR_LEVEL_Q15  19000        /* chirr voice amp = HUM_REF_MEAN * 10^((5.5 - CHIRR_MARGIN_DB)/20); recalibrated by measurement */
 
 /* hum partials: Hz -> cents; levels re the strongest partial (dB). Voices pair partials (SUB: two sines). */
 static const int32_t HUM_C0[MOTHER_HUM_VOICES] = {4806, 5030, 4596, 5212, 3135};   /* 131.3 149.4 116.3 166.0 50.0 */
@@ -74,7 +74,8 @@ static const int32_t TONE_GATE[TONE_N] = {936, 303, 204, 281, 300, 83};
 #define HISS_ATTACK_MS   310         /* envelope times: the rise 25-75% takes 145 ms in the clip */
 #define HISS_RELEASE_MS  580         /* ... and the fall 75-25% takes 92 ms */
 #define HISS_LEN_MS     1700
-#define CLUNK_ATTACK_MS   60
+#define HISS_AMP        6500
+#define CLUNK_ATTACK_MS  290
 #define CLUNK_RELEASE_MS 2700        /* the clip's fall 75-25% takes 435 ms */
 #define CLUNK_LEN_MS     370                  /* index of the 1.95 kHz tone */
 
@@ -139,7 +140,7 @@ static void hi_start(comp_t *c) { O.hi_block = SOLO_PACE(HIGH_REFRACT_MS); }
 static int32_t event_amp(comp_t *c, int32_t lv_q15)
 {
     int32_t w = prng_range(&c->r_timbre, -32768, 32767);
-    return mod_q15(mul_q15(HUM_REF_MEAN, lv_q15), w, 16000);
+    return clampi(mod_q15(mul_q15(HUM_REF_MEAN, lv_q15), w, 16000), 0, 32767);
 }
 
 /* -------------------------------------------------------------- coolant flow */
@@ -241,7 +242,7 @@ static void chirr_tick(comp_t *c)
         int k = O.chirr_n - O.chirr_left;                 /* pulse index */
         int32_t w = prng_range(&c->r_timbre, -32768, 32767);
         int32_t amp = mod_q15(mul_q15(O.chirr_amp, CHIRR_ENV[k]), w, 3000);   /* +/-1 dB */
-        hal_vwrite((unsigned)O.chirr_v[0], VR_AMP, (uint32_t)amp);
+        hal_vwrite((unsigned)O.chirr_v[0], VR_AMP, (uint32_t)clampi(amp, 0, 32767));
         hal_vwrite((unsigned)O.chirr_v[1], VR_AMP, (uint32_t)mul_q15(amp, CHIRR_H3_Q15));
         trigger(c, O.chirr_v[0], O.chirr_cents, SEC(2));
         trigger(c, O.chirr_v[1], O.chirr_cents + 1902, SEC(2));
@@ -290,34 +291,41 @@ static void tone_tick(comp_t *c)
 
 /* ------------------------------------------------------- vent hiss / clunk */
 
+#define HISS_VOICES 3                /* three summed noise voices: one cannot reach the clip's level over the hum */
 static void vent_tick(comp_t *c)
 {
-    if (O.vent_off > 0 && --O.vent_off == 0) off(c, O.vent_v);
+    if (O.vent_off > 0 && --O.vent_off == 0)
+        for (int i = 0; i < HISS_VOICES; i++) off(c, O.vent_v[i]);
     if (!SOLO_ON(SOLO_HISS) || --O.vent_next > 0) return;
     O.vent_next = wait_ms(c, HISS_CALM_MS, HISS_BUSY_MS);
-    if (role(c, &O.vent_v) < 0) return;
-    vparams_t p = {0};
-    p.algo = ALGO_NOISE; p.noise = NOISE_PINK; p.fmode = FMODE_LP;
-    p.cutoff = svf_coef_hz(5750); p.reso = 6550;           /* shape fitted to the clip's octave bands */
-    p.attack = env_attack_ms(HISS_ATTACK_MS);
-    p.decay = env_decay_ms(1000); p.sustain = 32768;
-    p.release = env_release_ms(HISS_RELEASE_MS);
-    p.amp = (uint32_t)event_amp(c, 4000);
-    p.pan = c_pan_rand(c, 2000); p.send_rev = 9000;
-    voice_setup(O.vent_v, &p);
-    trigger(c, O.vent_v, 0, SEC(5));
+    int32_t w = prng_range(&c->r_timbre, -32768, 32767);
+    uint16_t pan = c_pan_rand(c, 2000);
+    for (int i = 0; i < HISS_VOICES; i++) {
+        if (role(c, &O.vent_v[i]) < 0) continue;
+        vparams_t p = {0};
+        p.algo = ALGO_NOISE; p.noise = NOISE_PINK; p.fmode = FMODE_LP;
+        p.cutoff = svf_coef_hz(5750); p.reso = 6550;           /* shape fitted to the clip's octave bands */
+        p.attack = env_attack_ms(HISS_ATTACK_MS);
+        p.decay = env_decay_ms(1000); p.sustain = 32768;
+        p.release = env_release_ms(HISS_RELEASE_MS);
+        p.amp = (uint32_t)clampi(mod_q15(HISS_AMP, w, 8000), 0, 32767);
+        p.pan = pan; p.send_rev = 9000;
+        voice_setup(O.vent_v[i], &p);
+        trigger(c, O.vent_v[i], 0, SEC(5));
+    }
     int32_t len = HISS_LEN_MS;
     O.vent_off = len - len / 4 + prng_range(&c->r_rhythm, 0, len / 2);    /* +/-25% */
 }
 
+
 /* clunk: a heavy low thump. The clip's is modal (a metal structure ringing), so it is rebuilt from sine pairs
  * whose levels set each octave band (62 / 100+128 / 190+250 / 420 / 800 / 1700 Hz), plus a noise knock at 2.5-5 kHz. */
-#define CLUNK_VOICES 4
-static const int32_t CLUNK_C0[CLUNK_VOICES]  = {4335, 4762, 5921, 9240};
-static const int32_t CLUNK_C1[CLUNK_VOICES]  = {3507, 5446, 6819, 7935};
-static const int32_t CLUNK_W[CLUNK_VOICES]   = {7685, 28255, 17643, 17599};      /* osc1 level re osc0 */
-static const int32_t CLUNK_AMP[CLUNK_VOICES] = {11743, 11743, 10126, 2213};   /* HUM_REF_MEAN * 5.86 (+15.4 dB re the hum) * band share */
-#define CLUNK_KNOCK_AMP 1200
+#define CLUNK_VOICES 6
+#define CLUNK_AIR_AMP 900
+static const int32_t CLUNK_C0[CLUNK_VOICES]  = {4335, 4762, 5921, 9240, 10388, 11562};
+static const int32_t CLUNK_C1[CLUNK_VOICES]  = {3507, 5446, 6819, 7935, 10847, 11562};
+static const int32_t CLUNK_W[CLUNK_VOICES]   = {7685, 28255, 17643, 17599, 32768, 0};      /* osc1 level re osc0 */
+static const int32_t CLUNK_AMP[CLUNK_VOICES] = {19700, 19700, 17000, 3720, 5760, 2380};   /* HUM_REF_MEAN * 5.86 (+15.4 dB re the hum) * band share */
 
 static void clunk_tick(comp_t *c)
 {
@@ -340,13 +348,13 @@ static void clunk_tick(comp_t *c)
         voice_setup(O.clunk_v[i], &q);
         trigger(c, O.clunk_v[i], CLUNK_C0[i], SEC(5));
     }
-    if (role(c, &O.clunk_v[CLUNK_VOICES]) >= 0) {                   /* the knock */
+    if (role(c, &O.clunk_v[CLUNK_VOICES]) >= 0) {                   /* faint air above 10 kHz, as in the clip */
         vparams_t q = {0};
-        q.algo = ALGO_NOISE; q.noise = NOISE_WHITE; q.fmode = FMODE_BP;
-        q.cutoff = svf_coef_hz(3500); q.reso = 9000;
+        q.algo = ALGO_NOISE; q.noise = NOISE_WHITE; q.fmode = FMODE_HP;
+        q.cutoff = svf_coef_hz(11000); q.reso = 20000;
         q.attack = env_attack_ms(CLUNK_ATTACK_MS); q.decay = env_decay_ms(1000); q.sustain = 32768;
         q.release = env_release_ms(CLUNK_RELEASE_MS);
-        q.amp = (uint32_t)mod_q15(CLUNK_KNOCK_AMP, w, 16000);
+        q.amp = (uint32_t)mod_q15(CLUNK_AIR_AMP, w, 16000);
         q.pan = pan; q.send_rev = 9000;
         voice_setup(O.clunk_v[CLUNK_VOICES], &q);
         trigger(c, O.clunk_v[CLUNK_VOICES], 0, SEC(5));
@@ -382,11 +390,11 @@ static void hum_start(comp_t *c)
     }
     if (SOLO_ON(SOLO_ROOM) && role(c, &O.room_v) >= 0) {   /* room tone: faint, steady, never swells */
         vparams_t p = {0};
-        p.algo = ALGO_NOISE; p.noise = NOISE_PINK; p.fmode = FMODE_LP;
-        p.cutoff = svf_coef_hz(1800); p.reso = 20000;
+        p.algo = ALGO_NOISE; p.noise = NOISE_WHITE; p.fmode = FMODE_BP;
+        p.cutoff = svf_coef_hz(350); p.reso = 8000;
         p.attack = env_attack_ms(6000); p.decay = env_decay_ms(1000); p.sustain = 32768;
         p.release = env_release_ms(6000);
-        p.amp = 120; p.pan = 16384; p.send_rev = 5000;
+        p.amp = 200; p.pan = 16384; p.send_rev = 5000;
         voice_setup(O.room_v, &p);
         trigger(c, O.room_v, 0, MIN(40));
     }
@@ -483,7 +491,8 @@ static void mother_start(comp_t *c)
     for (int i = 0; i < 2; i++) { O.flow_v[i] = -1; O.chirr_v[i] = -1; }
     for (int i = 0; i <= CLUNK_VOICES; i++) O.clunk_v[i] = -1;
     O.gurgle_v = O.ping_v = -1;
-    O.tone_v = O.vent_v = O.room_v = -1;
+    O.tone_v = O.room_v = -1;
+    for (int i = 0; i < HISS_VOICES; i++) O.vent_v[i] = -1;
     O.chirr_left = 0; O.chirr_off = O.tone_off = O.vent_off = O.clunk_off = 0;
     O.hi_block = 0;
     O.chirr_next = SOLO_PACE(prng_range(&c->r_rhythm, 30000, 90000));
