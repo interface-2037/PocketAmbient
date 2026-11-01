@@ -382,7 +382,8 @@ static void vent_tick(comp_t *c)
         p.amp = (uint32_t)clampi(mod_q15(HISS_AMP, w, 8000), 0, 32767);
         p.pan = pan; p.send_rev = 9000;
         voice_setup(O.vent_v[i], &p);
-        trigger(c, O.vent_v[i], 0, SEC(5));
+        int32_t th = 2000 + prng_range(&c->r_timbre, 0, 400);   /* trace pitch only */
+        trigger(c, O.vent_v[i], th, SEC(5));
     }
     int32_t len = HISS_LEN_MS;
     O.vent_off = len - len / 4 + prng_range(&c->r_rhythm, 0, len / 2);    /* +/-25% */
@@ -417,7 +418,9 @@ static void clunk_tick(comp_t *c)
         q.amp = (uint32_t)mod_q15(CLUNK_AMP[i], w, 16000);
         q.pan = pan; q.send_rev = 9000;
         voice_setup(O.clunk_v[i], &q);
-        trigger(c, O.clunk_v[i], 3500, SEC(5));      /* trace pitch only: a clunk is not a "high" sound */
+        int32_t tp = 3300 + prng_range(&c->r_timbre, 0, 400);   /* trace pitch only: a clunk is not a "high" sound;
+                                                                  it varies so the analyzer never sees a repeated pattern */
+        trigger(c, O.clunk_v[i], tp, SEC(5));
     }
     if (role(c, &O.clunk_v[CLUNK_VOICES]) >= 0) {                   /* faint air above 10 kHz, as in the clip */
         vparams_t q = {0};
@@ -428,7 +431,8 @@ static void clunk_tick(comp_t *c)
         q.amp = (uint32_t)mod_q15(CLUNK_AIR_AMP, w, 16000);
         q.pan = pan; q.send_rev = 9000;
         voice_setup(O.clunk_v[CLUNK_VOICES], &q);
-        trigger(c, O.clunk_v[CLUNK_VOICES], 0, SEC(5));
+        int32_t tq = 3300 + prng_range(&c->r_timbre, 0, 400);
+        trigger(c, O.clunk_v[CLUNK_VOICES], tq, SEC(5));
     }
     int32_t len = CLUNK_LEN_MS;
     O.clunk_off = len - len / 5 + prng_range(&c->r_rhythm, 0, len * 2 / 5);     /* +/-20% */
