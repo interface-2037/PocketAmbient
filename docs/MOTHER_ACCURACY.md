@@ -24,7 +24,7 @@ Nothing was pushed, main is untouched, no bitstream was built, nothing was writt
 | clunk bands 40 Hz-10 kHz, attack, decay, level | | within 3 dB / 15% | pass |
 | clunk band 0-40 Hz, band above 10 kHz | -34.8, -35.8 dB | -5.5, -12.9 dB off | FAILED (the air voice was cut to meet the HF limit) |
 | room tone | -29 dB re hum, shaped | -35 dB; bands off by up to 35 dB | FAILED (no 50 Hz line or low-frequency content; no formal threshold in the goal) |
-| readout bursts (new) | 18.7 pulses/s, +9.6 dB re hum | built, level calibrated to the whole-mode bands, not measured solo | unmeasured |
+| readout bursts (added at your request; no threshold in the goal) | 18.7 pulses/s | 18.6 pulses/s over 12 solo bursts; octave bands off by up to 7 dB (320-640 Hz -6.7, 640-1280 Hz +3.4, 1.3-2.6 kHz +0.0, 2.6-5.1 kHz -12 dB, above 5 kHz much darker) because the noise is low-passed for the HF limit | rate pass; shape not matched |
 
 ## Hum decision
 One steady hum. The catalog's steady-stretch tracker (centroid within +-1.5 Hz for 5 s or more) finds one run: the
