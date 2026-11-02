@@ -1,6 +1,6 @@
 # MOTHER accuracy report (branch `mother-accuracy`, D66)
 
-**Status: partly complete. The analyzer, tests, firmware and regression checks pass. The whole-mode octave-band check does NOT fully pass (see "Blocker").**
+**Status: complete with accepted misses. Analyzer, tests, firmware and regression pass. The top three whole-mode octave bands miss by decision (see "Blocker"); the failed solo bands below are reported, best attempts kept.**
 Nothing was pushed, main is untouched, no bitstream was built, nothing was written to the SD card.
 
 ## Per sound: clip value, synth mean (spread), verdict
@@ -59,7 +59,7 @@ below -50 dB of the total, and the synth's filters are 12 dB per octave, so any 
 leaks past the limit (a narrow 6.5 kHz band at a tiny level already gave -40 dB; the bed alone sits at -49.5 dB).
 D38 made the same trade in October. The analyzer's limit was kept, so those bands stay low.
 Attempts: bed shaped white then pink, cutoff 4500 -> 2150 Hz, narrow air bands at 8.5 and 6.5 kHz, hiss low-pass 5750 -> 3500 Hz, clunk air voice cut.
-Needs your decision: relax the HF limit for MOTHER (the clip itself would not pass it), or accept the dark top end.
+**Decision (user, 2026-11-01): keep the analyzer's HF limit; the three top bands (2.5-5, 5-10, 10+ kHz) are an accepted miss.** No analyzer exemption was added.
 
 ## Other checks (final code)
 - analyzer, 10 minutes: MOTHER passes for seed 123 (-19.7 LUFS, 0 jumps, HF -50.4 dB, peak -1.2 dBFS) and seed 7 (-20.0 LUFS, 0 jumps, HF -50.2 dB); DRIFT, TIDES and HUSH pass.
