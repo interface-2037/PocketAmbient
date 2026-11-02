@@ -10,7 +10,7 @@ Nothing was pushed, main is untouched, no bitstream was built, nothing was writt
 | sound | clip | synth | verdict |
 |---|---|---|---|
 | hum: 8 partials (132.4, 149.4, 116.3, 107.5, 298.6, 166.0, 191.8, 50.0 Hz) | | every frequency within 0.5 Hz, every level within 1.5 dB | pass |
-| hum swell | 17.5 dB | 6.7 dB (spread 3.9) in a 45 s solo; the swell code is unchanged and was not measured over a longer render | not verified |
+| hum swell | 17.5 dB | 19.7 dB peak to trough (12.9 dB over the 5-95% range) in a 20 minute solo (a 45 s window only shows 6.7 dB) | pass |
 | chirr pitch | 2637 Hz | within 1% (spread about 1%, by design) | pass |
 | chirr pulse rate, pulse length | 21.2/s, 19.6 ms | 21.1/s, 19.7 ms | pass |
 | chirr 2nd / 3rd harmonic, fade time | -25.0 / -38.6 dB, 757 ms | within 3 dB, within 15% | pass |
@@ -22,7 +22,7 @@ Nothing was pushed, main is untouched, no bitstream was built, nothing was writt
 | vent hiss bands 1.3-2.6 kHz, 2.6-5.1 kHz | -10.3, -6.5 dB | +3.2, +3.2 dB off | FAILED (best attempt kept) |
 | vent hiss bands 5.1-10.2 kHz, above 10.2 kHz | -6.7, -23.5 dB | -10.3, -8.5 dB off | FAILED: the low-pass was lowered (5750 -> 3500 Hz) so the whole mix meets the analyzer's HF limit; at 5750 Hz these bands passed |
 | clunk bands 40 Hz-10 kHz, attack, decay, level | | within 3 dB / 15% | pass |
-| clunk band 0-40 Hz, band above 10 kHz | -34.8, -35.8 dB | -3.4, -13.8 dB off | FAILED (the air voice was cut to meet the HF limit) |
+| clunk band 0-40 Hz, band above 10 kHz | -34.8, -35.8 dB | -5.5, -12.9 dB off | FAILED (the air voice was cut to meet the HF limit) |
 | room tone | -29 dB re hum, shaped | -35 dB; bands off by up to 35 dB | FAILED (no 50 Hz line or low-frequency content; no formal threshold in the goal) |
 | readout bursts (new) | 18.7 pulses/s, +9.6 dB re hum | built, level calibrated to the whole-mode bands, not measured solo | unmeasured |
 
@@ -33,8 +33,7 @@ steady. With fewer than two steady stretches the single longest hum is used, one
 
 ## Cuts, pipe flow, motion tracker
 - Cut as not in the clip: relays, servos, disk/tape drives, thermal pings, the chirr's readout ticks.
-- Pipe flow: the with/without measurement was NOT run. It is still compiled in and on (`MOTHER_PIPE_FLOW 1`), starting
-  with the hum; with the new mid bed under everything it likely matters little. Decide after listening.
+- Pipe flow: measured with and without (10 min, seed 123, `compare_reference.py`): max band error 12.2 vs 12.1 dB, rms 5.34 vs 5.31 dB, so it slightly worsens the bands and is CUT (`MOTHER_PIPE_FLOW 0`; the code stays compiled out).
 - Motion tracker: not in clip, kept by decision, untuned, about 1-4 h apart.
 
 ## Constants (top of `fw/composer/mode_mother.c`)
@@ -42,7 +41,7 @@ steady. With fewer than two steady stretches the single longest hum is used, one
 - Placement, mean interval at calm / busy activity: tones 180 / 60 s, chirr 360 / 180 s, hiss 480 / 180 s,
   clunk 720 / 300 s, readout bursts 420 / 150 s (readouts are my addition, not in the goal). `HIGH_REFRACT_MS` 90000.
 - Refractory test (`tests.exe --mother`, 8 h composer-only): 118 high events, minimum gap between starts 91 s. It also runs inside the full suite and passes.
-- Event level decisions: hiss `HISS_AMP` 4800 (three summed voices), clunk amplitudes at the clip's level, master `TRIM` 20000.
+- Event level decisions: hiss `HISS_AMP` 4800 (three summed voices), clunk amplitudes 1.4 dB under the clip's level (one clunk caused a loudness jump otherwise), master `TRIM` 20000.
 
 ## Added at your request: readout bursts and a mid-register bed
 - Readout bursts: 24-48 pulses about 54 ms apart of 750 / 918 Hz tones with their harmonics over a low-passed noise burst, swelling and fading. All below 1.5 kHz.
@@ -50,10 +49,10 @@ steady. With fewer than two steady stretches the single longest hum is used, one
 - Trace pitches of clunk, hiss and readout are varied so the analyzer's repeated-pattern check does not see identical events.
 
 ## Blocker: whole-mode octave bands (step 9)
-Final 10-minute render, seed 123, against the clip (render minus clip, dB):
-0-40 Hz +3.1, 40-80 -0.1, 80-160 +1.5, 160-320 -1.9, 320-640 -0.7, 640-1280 -2.3, 1280-2560 +2.7,
-**2560-5120 -5.7, 5120-10240 -8.7, 10240+ -12.2**; L/R correlation 0.91 (clip 0.93, within 0.05).
-Of the ten bands, 0-40 Hz (+3.1, just outside) and the top three fail the 3 dB check.
+Final 10-minute render, seed 123, no pipe flow, against the clip (render minus clip, dB):
+0-40 Hz +2.3, 40-80 -1.1, 80-160 +1.2, 160-320 -1.3, 320-640 -0.5, 640-1280 -1.9, 1280-2560 +2.9,
+**2560-5120 -6.2, 5120-10240 -8.3, 10240+ -12.0**; L/R correlation 0.92 (clip 0.93).
+Seven of the ten bands are within 3 dB; the top three fail.
 
 Why: the clip has strong energy up to 10 kHz and about -30 dB above it. The analyzer requires energy above 16 kHz
 below -50 dB of the total, and the synth's filters are 12 dB per octave, so any noise loud enough to match the clip above 5 kHz
@@ -63,10 +62,10 @@ Attempts: bed shaped white then pink, cutoff 4500 -> 2150 Hz, narrow air bands a
 Needs your decision: relax the HF limit for MOTHER (the clip itself would not pass it), or accept the dark top end.
 
 ## Other checks (final code)
-- analyzer, 10 minutes, seed 123: MOTHER passes (-19.6 LUFS, 0 jumps, HF -50.7 dB, peak -2.0 dBFS); DRIFT, TIDES and HUSH pass.
+- analyzer, 10 minutes: MOTHER passes for seed 123 (-19.7 LUFS, 0 jumps, HF -50.4 dB, peak -1.2 dBFS) and seed 7 (-20.0 LUFS, 0 jumps, HF -50.2 dB); DRIFT, TIDES and HUSH pass.
 - Regression: DRIFT, TIDES, HUSH renders bit-identical to the baseline (`renders/base/BASELINE_SHA256.txt`).
-- Full test suite: 495,177 checks, 0 failed. I changed one test: `test_stop_switch` now counts note-ons at the restart tick, since MOTHER's first sound is its hum started with the mode (its first event now comes tens of seconds in).
-- Firmware: `make fw` builds (image 48,870 of 65,536 bytes); `tools/check_fw.sh 60`: the firmware's audio equals the host render for all four modes; PicoRV32 cycles per tick max about 137k, unchanged. Voice budget O_BUDGET 24 unchanged (MOTHER uses about 24 roles when a clunk and hiss overlap; if the allocator refuses one the sound is skipped, no crash).
+- Full test suite (final code): 495,177 checks, 0 failed. I changed one test: `test_stop_switch` now counts note-ons at the restart tick, since MOTHER's first sound is its hum started with the mode (its first event now comes tens of seconds in).
+- Firmware: `make fw` builds (image 47,662 of 65,536 bytes); `tools/check_fw.sh 60`: the firmware's audio equals the host render for all four modes; PicoRV32 cycles per tick max about 137k, unchanged. Voice budget O_BUDGET 24 unchanged (MOTHER uses about 24 roles when a clunk and hiss overlap; if the allocator refuses one the sound is skipped, no crash).
 - Whole-mode script: `tools/mother_whole.sh [minutes] [seed]`.
 
 ## Needs your ears

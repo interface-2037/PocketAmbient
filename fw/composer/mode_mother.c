@@ -123,7 +123,7 @@ extern uint32_t g_mother_solo, g_mother_solo_div;
 #endif
 
 #ifndef MOTHER_PIPE_FLOW
-#define MOTHER_PIPE_FLOW 1
+#define MOTHER_PIPE_FLOW 0           /* measured with and without: flow made the octave bands slightly worse (max 12.2 vs 12.1 dB, rms 5.34 vs 5.31), so it is cut */
 #endif
 
 static int role(comp_t *c, int *slot) { return role_alloc(slot, c->gen, 0, AP_KS_FIRST - 1, O_BUDGET); }
@@ -397,7 +397,7 @@ static void vent_tick(comp_t *c)
 static const int32_t CLUNK_C0[CLUNK_VOICES]  = {4335, 4762, 5921, 9240, 10388, 11562};
 static const int32_t CLUNK_C1[CLUNK_VOICES]  = {3507, 5446, 6819, 7935, 10847, 11562};
 static const int32_t CLUNK_W[CLUNK_VOICES]   = {7685, 28255, 17643, 17599, 32768, 0};      /* osc1 level re osc0 */
-static const int32_t CLUNK_AMP[CLUNK_VOICES] = {19700, 19700, 17000, 3720, 5760, 2380};   /* HUM_REF_MEAN * 5.86 (+15.4 dB re the hum) * band share */
+static const int32_t CLUNK_AMP[CLUNK_VOICES] = {16750, 16750, 14450, 3160, 4900, 2020};   /* HUM_REF_MEAN * 5.86 (+15.4 dB re the hum) * band share */
 
 static void clunk_tick(comp_t *c)
 {
