@@ -37,11 +37,18 @@ jobs:
       - name: Full render matrix (nightly)
         if: github.event_name == 'schedule'
         run: EXE= tools/run_validation.sh full 4
+      # Summaries, plots and traces only. A run that fails or is cancelled mid-render leaves
+      # its audio in reports/*/work (a single 8 h render is ~5.5 GB); uploading that once used
+      # 4.65 GB of the account's 0.5 GB Actions storage. Keep a week, not the default 90 days.
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: reports
-          path: reports/
+          path: |
+            reports/
+            !reports/**/*.wav
+            !reports/**/*.raw
+          retention-days: 7
   rtl:
     runs-on: ubuntu-latest
     timeout-minutes: 120
