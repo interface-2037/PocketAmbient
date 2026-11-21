@@ -386,11 +386,12 @@ static void run_fx(const comp_t *c, fxset_t *f)
 {
     f->t60_ms = 2200; f->rev_wet = 7000; f->rev_damp = 26000; f->predelay = 720;
     f->echo_fb = 13000; f->echo_wet = 9000; f->echo_damp = 20000; f->echo_to_rev = 5000;
-    /* dotted-8th echo at the running tempo (3/16 bar), a 16th apart left and right */
-    uint32_t bpm = (c->m_mode == MODE_RUN && c->m.r.bpm) ? c->m.r.bpm : 130u;
-    uint32_t e16 = 48000u * 15u / bpm;
-    f->echo_len_l = (int32_t)(e16 * 3u);
-    f->echo_len_r = (int32_t)(e16 * 4u);
+    /* Dotted 8th (left) and quarter (right) at 130 BPM, fixed: the FX set must not depend on
+     * live state (the title screen and a playing mode get the same FX), and at 124-138 BPM the
+     * echo sits a few percent off the grid, which smears it slightly rather than flamming. */
+    (void)c;
+    f->echo_len_l = 16614;          /* 3 x 48000 * 15 / 130 */
+    f->echo_len_r = 22152;          /* 4 x 48000 * 15 / 130 */
     f->trim = TRIM;
     f->dry = 32768;
 }
