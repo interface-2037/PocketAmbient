@@ -116,7 +116,7 @@ static const unsigned AP_REV_LEN[AP_REV_LINES] = {
 static const unsigned AP_AP_LEN[4] = { 142, 107, 379, 277 };
 
 /* ---- Control / status block ---- */
-#define CR_MODE          0   /* menu: 0 Drift 1 Tides 2 Hush 3 Mother */
+#define CR_MODE          0   /* menu: 0 Drift 1 Tides 2 Hush 3 Mother 4 Run */
 #define CR_DENSITY       1   /* menu: 1..5 */
 #define CR_BRIGHT        2   /* menu: 1..5 */
 #define CR_REVERB        3   /* menu: 0 Low 1 Med 2 High */

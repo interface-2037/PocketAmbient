@@ -10,7 +10,7 @@ static comp_t C;
 
 const comp_t *composer_state(void) { return &C; }
 static const mode_ops_t *const MODES[MODE_COUNT] = {
-    &MODE_DRIFT_OPS, &MODE_TIDES_OPS, &MODE_HUSH_OPS, &MODE_MOTHER_OPS };
+    &MODE_DRIFT_OPS, &MODE_TIDES_OPS, &MODE_HUSH_OPS, &MODE_MOTHER_OPS, &MODE_RUN_OPS };
 
 #define GAIN_UNITY     (1u << 23)
 #define FADE_IN_MS     4000u

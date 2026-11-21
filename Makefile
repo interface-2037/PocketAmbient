@@ -17,7 +17,8 @@ EXE     := $(if $(filter Windows_NT,$(OS)),.exe,)
 
 COMPOSER := fw/composer/composer.c fw/composer/fxp.c fw/composer/prng.c fw/composer/sched.c \
             fw/composer/voices.c fw/composer/harmony.c fw/composer/mode_drift.c \
-            fw/composer/mode_tides.c fw/composer/mode_hush.c fw/composer/mode_mother.c
+            fw/composer/mode_tides.c fw/composer/mode_hush.c fw/composer/mode_mother.c \
+            fw/composer/mode_run.c
 MODEL    := model/synth_model.c fw/hal/hal_model.c
 HEADERS  := $(wildcard fw/composer/*.h fw/hal/*.h fw/ui/*.h model/*.h)
 

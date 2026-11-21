@@ -55,9 +55,9 @@ int main(int argc, char **argv)
         const char *o = argv[i], *v = i + 1 < argc ? argv[i + 1] : "";
 #define ARG(n) (!strcmp(o, n) && ++i < argc)
         if (ARG("--mode")) {
-            const char *M[4] = {"drift", "tides", "hush", "mother"};
+            const char *M[5] = {"drift", "tides", "hush", "mother", "run"};
             mode = 4;
-            for (uint32_t k = 0; k < 4; k++) if (!strcmp(v, M[k])) mode = k;
+            for (uint32_t k = 0; k < 5; k++) if (!strcmp(v, M[k])) mode = k;
             if (mode == 4) { fprintf(stderr, "unknown mode %s\n", v); return 2; }
         }
         else if (ARG("--seed")) seed = (uint32_t)strtoul(v, nullptr, 0);
