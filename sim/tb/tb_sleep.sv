@@ -234,17 +234,19 @@ module tb_sleep_wake;
         reject(32'h414D_5353, 32'h0100_0001, sw(2, 1, 6, 0, 0, 0), 0, "brightness 6 rejected");
         reject(32'h414D_5353, 32'h0100_0001, sw(2, 1, 1, 3, 0, 0), 0, "reverb 3 rejected");
         reject(32'h414D_5353, 32'h0100_0001, sw(2, 1, 1, 0, 0, 0) | 32'h8000_0000, 0, "reserved settings bit rejected");
-        // a Memories load while running: HUSH, stopped, lock off, elapsed past 22 bits (clamped)
+        reject(32'h414D_5353, 32'h0100_0001, sw(5, 1, 1, 0, 0, 0), 0, "mode 5 rejected");
+        reject(32'h414D_5353, 32'h0100_0001, sw(7, 1, 1, 0, 0, 0), 0, "mode 7 rejected");
+        // a Memories load while running: RUN (mode 4, D67), stopped, lock off, elapsed past 22 bits (clamped)
         st_state = 1;
-        blob(32'h0100_0000, 32'd7, 32'h0000_1234, sw(2, 1, 5, 0, 2, 3), 32'h0100_0000, 0);
+        blob(32'h0100_0000, 32'd7, 32'h0000_1234, sw(4, 1, 5, 0, 2, 3), 32'h0100_0000, 0);
         request_load;
         check(rinfo == {8'd2, 2'd0, 22'h3F_FFFF}, "second load: seq 2, title, elapsed clamped");
-        check(rseed == 32'h1234 && !lock && seed == 7 && mode == 2 && bright == 5 && sleep == 3, "second load applied");
+        check(rseed == 32'h1234 && !lock && seed == 7 && mode == 4 && bright == 5 && sleep == 3, "second load applied");
         // reset entry clears the sequence, so a core reset cannot replay it
         @(negedge clk); rst = 1; st_valid = 0; repeat (2) @(negedge clk);
         check(rinfo[31:24] == 0, "reset entry clears the resume sequence");
         @(negedge clk); rst = 0; repeat (2) @(negedge clk);
-        check(rinfo[31:24] == 0 && mode == 2, "reset exit: no resume, settings kept");
+        check(rinfo[31:24] == 0 && mode == 4, "reset exit: no resume, settings kept");
         done = 1;
     end
 endmodule

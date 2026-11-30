@@ -101,6 +101,11 @@ module tb_settings;
         check(lock_pulses == 1 && pulses == 2, "pocket lock pulse");
         // 8. invalid reverb value ignored
         s0 = seq; bw(3, 3); check(rev == 1 && seq == s0, "reverb 3 ignored"); bw(3, 2); check(rev == 2, "reverb 2"); st_reverb = 2;
+        // 8b. mode 4 (RUN, D67) applies from the menu; 5-7 are ignored
+        s0 = seq; bw(0, 4); check(mode == 4 && seq == s0 + 1, "menu mode 4 (RUN) applies"); st_mode = 4;
+        bw(0, 5); check(mode == 4 && seq == s0 + 1, "menu mode 5 ignored");
+        bw(0, 7); check(mode == 4 && seq == s0 + 1, "menu mode 7 ignored");
+        bw(0, 3); check(mode == 3 && seq == s0 + 2, "menu mode back to MOTHER"); st_mode = 3;
 
         // 9. the v0.4.1 hardware case: menu Density 5 and Brightness 5, mode TIDES with the
         // buttons, Density 4 with the buttons, then Quit / power-off: reset first, then APF reads
@@ -405,7 +410,7 @@ module tb_settings_pwr #(parameter CASE = 0);
             bad3[1] = set3(1, 6, 2, 2, 0, 0);       // density 6
             bad3[2] = set3(1, 4, 0, 2, 0, 0);       // brightness 0
             bad3[3] = set3(1, 4, 7, 2, 0, 0);       // brightness 7
-            bad3[4] = set3(4, 4, 2, 2, 0, 0);       // mode 4
+            bad3[4] = set3(5, 4, 2, 2, 0, 0);       // mode 5 (4 is RUN, D67)
             bad3[5] = set3(1, 4, 2, 3, 0, 0);       // reverb 3
             bad3[6] = set3(1, 4, 2, 2, 3, 0);       // visuals 3
             bad3[7] = set3(1, 4, 2, 2, 0, 0) | 32'h0040_0000;   // a reserved bit
@@ -435,11 +440,11 @@ module tb_settings_pwr #(parameter CASE = 0);
             reset_exit; expect_set(2, 5, 1, 0, 1, 2, "format 2 file: menu file kept"); reset_enter;
             // finally a valid one, still before the composer has run: applied
             restore_menu;
-            load_sav(32'h414D_4253, 32'h0100_0000, 0, set3(3, 1, 5, 1, 2, 3), 0, 0, 0, ck(32'h0100_0000, 0, set3(3, 1, 5, 1, 2, 3)));
-            reset_exit; expect_set(3, 1, 5, 1, 2, 3, "valid file, every field at its limit");
+            load_sav(32'h414D_4253, 32'h0100_0000, 0, set3(4, 1, 5, 1, 2, 3), 0, 0, 0, ck(32'h0100_0000, 0, set3(4, 1, 5, 1, 2, 3)));
+            reset_exit; expect_set(4, 1, 5, 1, 2, 3, "valid file, every field at its limit (RUN)");
             // a menu change, then Reset Exit without a new load (composer not run yet): kept
             menu(1, 3); reset_enter; reset_exit;
-            expect_set(3, 3, 5, 1, 2, 3, "unbooted Reset Exit, no load: no re-apply");
+            expect_set(4, 3, 5, 1, 2, 3, "unbooted Reset Exit, no load: no re-apply");
         end else begin
             // the hardware evidence (2026-10-12, 11:57): the v0.4.3 file, with the menu file
             // restoring Density 5 / Brightness 3 / TIDES / Reverb High from the stale cache.
