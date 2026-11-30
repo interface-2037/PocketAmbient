@@ -2,7 +2,7 @@
 // block, and the save slot (pkg/data*.json, ambient.sav). clk_74a, two bridge windows:
 //
 //   0x5000_0000, one 32-bit word per setting:
-//   0x00 Mode 0-3        0x04 Density 1-5     0x08 Brightness 1-5    0x0C Reverb 0-2
+//   0x00 Mode 0-4        0x04 Density 1-5     0x08 Brightness 1-5    0x0C Reverb 0-2
 //   0x10 Visuals 0-2     0x14 Lock seed 0/1   0x18 Seed (u32)        0x1C Sleep 0-3
 //   0x20 Reseed (action, write-only)   0x24 Pocket Lock (action, write-only, D64)
 //
@@ -165,11 +165,11 @@ module settings_bridge (
         end
     endfunction
 
-    // a settings word (img3 layout) in range: mode 0-3, density / brightness 1-5,
+    // a settings word (img3 layout) in range: mode 0-4, density / brightness 1-5,
     // reverb / visuals 0-2, sleep 0-3, other bits 0
     function automatic set_in_range(input [31:0] s);
         set_in_range = s[31:22] == 10'd0 && s[19:18] == 2'd0 && s[15:14] == 2'd0 && !s[11] && !s[7] &&
-                       s[3:2] == 2'd0 && s[6:4] >= 3'd1 && s[6:4] <= 3'd5 && s[10:8] >= 3'd1 &&
+                       !s[3] && s[2:0] <= 3'd4 && s[6:4] >= 3'd1 && s[6:4] <= 3'd5 && s[10:8] >= 3'd1 &&
                        s[10:8] <= 3'd5 && s[13:12] != 2'd3 && s[17:16] != 2'd3;
     endfunction
 
@@ -246,7 +246,7 @@ module settings_bridge (
         end
         if (bridge_wr && sel && !echo && !stale) begin
             case (w)
-                6'd0: if ({30'd0, d[1:0]} != cur) begin cfg_mode <= {1'b0, d[1:0]}; live_mode <= {1'b0, d[1:0]}; settings_seq <= settings_seq + 32'd1; end
+                6'd0: if ({29'd0, d[2:0]} != cur && d[2:0] <= 3'd4) begin cfg_mode <= d[2:0]; live_mode <= d[2:0]; settings_seq <= settings_seq + 32'd1; end
                 6'd1: if ({29'd0, clamp15(d)} != cur) begin cfg_density <= clamp15(d); live_density <= clamp15(d); settings_seq <= settings_seq + 32'd1; end
                 6'd2: if ({29'd0, clamp15(d)} != cur) begin cfg_bright <= clamp15(d); live_bright <= clamp15(d); settings_seq <= settings_seq + 32'd1; end
                 6'd3: if ({30'd0, d[1:0]} != cur && d[1:0] != 2'd3) begin cfg_reverb <= d[1:0]; live_reverb <= d[1:0]; settings_seq <= settings_seq + 32'd1; end

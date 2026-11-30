@@ -74,7 +74,8 @@ tables:
 RV_CC     ?= clang
 RV_LD     ?= ld.lld
 RV_OBJCOPY ?= llvm-objcopy
-RV_CFLAGS := --target=riscv32-unknown-elf -march=rv32imc -mabi=ilp32 -Os -ffreestanding -fno-builtin \
+RV_OPT    := -Os
+RV_CFLAGS := --target=riscv32-unknown-elf -march=rv32imc -mabi=ilp32 -ffreestanding -fno-builtin \
              -fno-common -ffunction-sections -std=c11 -Wall -Wextra -Wno-unused-const-variable \
              -Wno-unused-function
 FW_SRCS   := fw/rv/crt0.S fw/rv/coro.S fw/rv/main.c fw/rv/rt.c fw/hal/hal_mmio.c fw/ui/ui.c fw/ui/fb.c fw/ui/font5x7.c \
@@ -83,9 +84,14 @@ FW_OBJS   := $(patsubst %,$(BUILD)/fw/%.o,$(FW_SRCS))
 FW_ELF    := $(BUILD)/fw/composer.elf
 FW_HEX    := src/fpga/core/cpu/composer.hex
 
+# Cold code (screens, per-mode composition, harmony) is built with -Oz so five modes fit in the
+# 64 KB RAM (D67); the per-sample / per-event paths (composer, voices, fxp, sched, rt) stay -Os.
+FW_OZ     := fw/ui/ui.c fw/composer/harmony.c fw/composer/mode_drift.c fw/composer/mode_tides.c              fw/composer/mode_hush.c fw/composer/mode_mother.c fw/composer/mode_run.c
+$(patsubst %,$(BUILD)/fw/%.o,$(FW_OZ)): RV_OPT := -Oz
+
 $(BUILD)/fw/%.o: % $(HEADERS) fw/rv/link.ld
 	@mkdir -p $(dir $@)
-	$(RV_CC) $(RV_CFLAGS) -c $< -o $@
+	$(RV_CC) $(RV_CFLAGS) $(RV_OPT) -c $< -o $@
 
 $(FW_ELF): $(FW_OBJS) fw/rv/link.ld
 	$(RV_LD) -m elf32lriscv -T fw/rv/link.ld --gc-sections -Map $(BUILD)/fw/composer.map -o $@ $(FW_OBJS)
