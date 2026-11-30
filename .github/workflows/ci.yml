@@ -56,6 +56,8 @@ jobs:
           path: |
             reports/*-quick/
             !reports/*/work/
+            !reports/**/*.wav
+            !reports/**/*.raw
           retention-days: 7
   rtl:
     runs-on: ubuntu-24.04
