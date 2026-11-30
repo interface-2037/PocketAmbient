@@ -1,6 +1,6 @@
 # Ambient Pocket
 
-A generative ambient music core for the Analogue Pocket (openFPGA). It plays procedurally generated ambient music indefinitely, in one of four styles:
+A generative ambient music core for the Analogue Pocket (openFPGA). It plays procedurally generated ambient music indefinitely, in one of five styles:
 
 | Mode | Character |
 |---|---|
@@ -8,6 +8,7 @@ A generative ambient music core for the Analogue Pocket (openFPGA). It plays pro
 | **TIDES** | Blade Runner / CS-80: swelling detuned brass pads with filter sweeps, vibrato and glide, a sparse melody with pitch "sighs", bells, distant thunder, huge reverb |
 | **HUSH** | A lo-fi beat: swung boom-bap drums, jazzy electric-piano chords with tape wow, sine bass, sparse plucked lead |
 | **MOTHER** | No music: the Nostromo's computer room. Sine chirps, a low rumbling hum, vent hiss and clunks, and a very rare motion-tracker sequence, driven by a wandering system-activity level |
+| **RUN** | A dark driving pulse around 130 BPM: a low sub-bass figure walking a minor key with a tritone edge, four-on-the-floor kicks, sparse plucks and pads, in sections (warm up, sprint, stride, breathe), with a stark high-contrast screen |
 
 ## Installing
 
@@ -45,6 +46,7 @@ document are facts still to be checked on hardware.
 | 6: timing closure, soak | done; timing margin (D55), 10.2 M-sample voice-engine soak and mutation check (docs/TEST_REPORT.md); v0.4.4 passed on hardware (2026-10-12), settings persist |
 | v0.5.0 | sleep / wake through a resume save state (D63; passed on hardware as a sleep-only build), menu changes no longer undo button changes (D61, D62), MOTHER rework (D60). Combined build: hardware test pending |
 | v0.6.0 | v0.5.0 + Pocket lock (D64: hold Select + Start 2 s; passed on hardware as a lock-only build v0.5.1 / v0.5.2, together with D62). Combined build **passed on hardware** (2026-10-18) |
+| v0.7.0 | RUN, a fifth mode (D68): menu, save file and save state accept mode 0-4; the firmware fits the 64 KB CPU RAM with `-Oz` on its cold code. **Passed on hardware** (2026-11-30) |
 
 ## Layout
 
@@ -150,7 +152,7 @@ metadata across sleep.
 
 ### Renderer options
 
-`--mode drift|tides|hush|mother`, `--seed N`, `--density 1-5`, `--brightness 1-5`, `--reverb 0-2`, `--sleep 0-3`,
+`--mode drift|tides|hush|mother|run`, `--seed N`, `--density 1-5`, `--brightness 1-5`, `--reverb 0-2`, `--sleep 0-3`,
 `--hours/--minutes/--seconds N`, `--out FILE` (`.wav`, RF64 above 4 GB; any other extension = raw s16le),
 `--events FILE.csv` (composer trace), `--press 30:RIGHT,90:B`, `--script FILE`, `--tick-start N`,
 `--no-autostart`, `--fade-end`.

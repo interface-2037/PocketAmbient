@@ -4,7 +4,7 @@
         "metadata": {
             "platform_ids": ["ambient"],
             "shortname": "AmbientPocket",
-            "description": "Generative ambient music: DRIFT, TIDES, HUSH and MOTHER.",
+            "description": "Generative ambient music: DRIFT, TIDES, HUSH, MOTHER and RUN.",
             "author": "interface2037",
             "url": "https://github.com/interface-2037/PocketAmbient",
             "version": "0.7.0",
