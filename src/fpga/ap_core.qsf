@@ -312,7 +312,7 @@ set_global_assignment -name PHYSICAL_SYNTHESIS_COMBO_LOGIC ON
 set_global_assignment -name PHYSICAL_SYNTHESIS_REGISTER_DUPLICATION ON
 set_global_assignment -name PHYSICAL_SYNTHESIS_REGISTER_RETIMING ON
 set_global_assignment -name PHYSICAL_SYNTHESIS_ASYNCHRONOUS_SIGNAL_PIPELINING ON
-set_global_assignment -name FITTER_EFFORT "AUTO FIT"
+set_global_assignment -name FITTER_EFFORT "STANDARD FIT"
 set_global_assignment -name ROUTER_LCELL_INSERTION_AND_LOGIC_DUPLICATION ON
 
 # Assembler Assignments
@@ -754,7 +754,9 @@ set_global_assignment -name SYSTEMVERILOG_FILE core/synth/sram_ctrl.sv
 set_global_assignment -name VERILOG_FILE core/cpu/picorv32.v
 set_global_assignment -name SYSTEMVERILOG_FILE core/cpu/cpu_sys.sv
 set_global_assignment -name SYSTEMVERILOG_FILE core/settings_bridge.sv
+set_global_assignment -name SYSTEMVERILOG_FILE core/pocket_lock.sv
 set_global_assignment -name SYSTEMVERILOG_FILE core/slot_size.sv
+set_global_assignment -name SYSTEMVERILOG_FILE core/sleep_state.sv
 set_global_assignment -name SYSTEMVERILOG_FILE core/ui/fb_video.sv
 set_global_assignment -name SYSTEMVERILOG_FILE core/ap_top.sv
 set_instance_assignment -name FAST_OUTPUT_REGISTER ON -to sram_a[*]
@@ -763,3 +765,5 @@ set_instance_assignment -name FAST_OUTPUT_REGISTER ON -to sram_we_n
 set_instance_assignment -name FAST_OUTPUT_REGISTER ON -to sram_dq[*]
 set_instance_assignment -name FAST_OUTPUT_ENABLE_REGISTER ON -to sram_dq[*]
 set_instance_assignment -name FAST_INPUT_REGISTER ON -to sram_dq[*]
+
+set_global_assignment -name SEED 2

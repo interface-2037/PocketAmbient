@@ -10,7 +10,7 @@
 #include "voices.h"
 #include "harmony.h"
 
-enum { MODE_DRIFT, MODE_TIDES, MODE_HUSH, MODE_MOTHER, MODE_COUNT };
+enum { MODE_DRIFT, MODE_TIDES, MODE_HUSH, MODE_MOTHER, MODE_RUN, MODE_COUNT };
 enum { CS_TITLE, CS_PLAYING, CS_STOPPING };
 enum { W_DENSITY, W_BRIGHT, W_REGISTER, W_TENSION, W_COUNT };
 
@@ -28,6 +28,7 @@ enum {
     EV_D_UNUSED,
     EV_T_UNUSED,
     EV_H_BAR, EV_H_HIT,
+    EV_R_BAR, EV_R_HIT,
 };
 
 /* visual events: [31:24] kind, payload below */
@@ -113,15 +114,15 @@ typedef struct {
     uint32_t wow_ph, wow_inc;
 } hush_t;
 
-#define M_GENS 3
 typedef struct {
     int32_t  activity;              /* system_activity, Q15: wanders slowly */
     int32_t  act_walk;
-    uint32_t recent, burst;         /* blip density governor, Q16 */
     /* machinery hum (partials measured from the reference clip) */
     int      hum_v[7];
     int32_t  hum_next, hum_left;
-    /* readout ticks that ride along with the blip runs */
+    int      rumble_v;              /* low noise rumble under the partials */
+    int32_t  hum_g;                 /* current hum level, Q15 */
+    /* readout ticks that ride along with the chirrs */
     int      rtick_v;
     int32_t  rtick_next, rtick_off;
     /* coolant / pipe flow beds and gurgles */
@@ -148,18 +149,34 @@ typedef struct {
     int      therm_v[2];
     uint8_t  therm_i;
     int32_t  therm_next;
-    /* data blips (now background only) */
-    int      gen_v[M_GENS];
-    int32_t  gen_set[M_GENS][8];    /* fixed pitch palette, cents */
-    uint8_t  gen_n[M_GENS], gen_loop[M_GENS], gen_pos[M_GENS];
-    int32_t  gen_pat[M_GENS][4];
-    int32_t  gen_next[M_GENS], gen_off[M_GENS];
-    int16_t  gen_left[M_GENS];
+    /* data beeps: chirrs (sine pulses 20/s, fading out) and single quiet tones */
+    int      chirr_v, tone_v;
+    int32_t  chirr_next, chirr_off, chirr_cents[2], chirr_amp;
+    int16_t  chirr_left, chirr_n;
+    int32_t  tone_next, tone_off;
+    /* vent hiss and heavy clunks */
+    int      vent_v, clunk_v[2];
+    int32_t  vent_next, vent_off, clunk_next, clunk_off;
     /* motion tracker */
     int      ping_v;
     int32_t  ping_next, ping_off, distance, approach, close_ms;
     uint8_t  alert;
 } mother_t;
+
+enum { R_WARMUP, R_SPRINT, R_STRIDE, R_BREATHE };
+typedef struct {
+    uint32_t bpm;
+    uint64_t bar_us;                /* start of the current bar, microseconds since t0 */
+    uint64_t t0;
+    uint32_t bar;
+    uint8_t  section, sec_left, sec_bar, kick_pat;
+    uint8_t  fig, phrase, root, pending_key;    /* bass figure, 4-bar root walk, key root pc */
+    uint8_t  bass_root, pluck_p;    /* for the screen: current phrase root, last pluck (MIDI) */
+    uint16_t kicks;                 /* this bar's kick steps, bit n = 16th n */
+    int32_t  sweep;                 /* Q15 bass filter opening */
+    int      pad_v[3];
+} run_t;
+typedef union { drift_t d; tides_t t; hush_t h; mother_t o; run_t r; } mode_state_t;
 
 typedef struct comp comp_t;
 typedef struct {
@@ -176,7 +193,11 @@ struct comp {
     uint32_t user_seed, sess_seed;
     uint8_t  seed_lock;
     uint64_t now, play_start, state_t;
+    uint64_t sleep_start;           /* the sleep timer counts from here (start, A in its fade, new setting) */
+    uint32_t stop_ms;               /* length of the fade-out in progress */
     uint32_t settings_seq;
+    uint32_t menu_seen[4];          /* CR_MODE, CR_DENSITY, CR_BRIGHT, CR_VISUALS as last read (D62) */
+    uint8_t  resume_seq;            /* CR_RESUME sequence last handled (D63) */
     prng_t   r_harm, r_rhythm, r_timbre, r_form, r_meta;
     sched_t  sched;
     weather_t wx;
@@ -184,10 +205,10 @@ struct comp {
     fxset_t  fx_cur, fx_tgt;
     uint32_t fx_ramp;
     uint8_t  m_mode;                /* mode whose state c->m holds; MODE_COUNT = none (D53) */
-    union { drift_t d; tides_t t; hush_t h; mother_t o; } m;
+    mode_state_t m;
 };
 
-extern const mode_ops_t MODE_DRIFT_OPS, MODE_TIDES_OPS, MODE_HUSH_OPS, MODE_MOTHER_OPS;
+extern const mode_ops_t MODE_DRIFT_OPS, MODE_TIDES_OPS, MODE_HUSH_OPS, MODE_MOTHER_OPS, MODE_RUN_OPS;
 
 /* read-only view of the composer for the UI (fw/ui) */
 const comp_t *composer_state(void);

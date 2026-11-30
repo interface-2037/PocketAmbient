@@ -10,7 +10,7 @@ RENDER=./build/render${EXE-.exe}
 [ -x "$RENDER" ] || RENDER=./build/render
 mkdir -p "$OUT"
 {
-  for m in drift tides hush mother; do
+  for m in drift tides hush mother run; do
     echo "--mode $m --seed 123 --minutes 10 --out $OUT/${m}_0h.wav"
     echo "--mode $m --seed 123 --minutes 10 --from 7200 --out $OUT/${m}_2h.wav"
     echo "--mode $m --seed 123 --minutes 10 --from 21600 --out $OUT/${m}_6h.wav"

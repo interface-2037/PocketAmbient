@@ -14,7 +14,8 @@
                     { "value": 0, "name": "Drift" },
                     { "value": 1, "name": "Tides" },
                     { "value": 2, "name": "Hush" },
-                    { "value": 3, "name": "Mother" }
+                    { "value": 3, "name": "Mother" },
+                    { "value": 4, "name": "Run" }
                 ]
             },
             {
@@ -118,6 +119,15 @@
                 "enabled": true,
                 "writeonly": true,
                 "address": "0x50000020",
+                "value": 1
+            },
+            {
+                "name": "Pocket Lock",
+                "id": 10,
+                "type": "action",
+                "enabled": true,
+                "writeonly": true,
+                "address": "0x50000024",
                 "value": 1
             }
         ],

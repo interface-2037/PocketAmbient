@@ -8,6 +8,9 @@
  *
  * Visuals setting: Full = everything, Minimal = text only, Off = black. Y (overlay) adds an
  * info box: full seed, uptime and the engine diagnostics. Nothing flashes faster than 1 Hz.
+ * Pocket lock (D64, CR_LOCK): for 3 s after locking and after any button press while locked
+ * (bit 1, timed by the hardware) a dim lock screen replaces the mode's screen; otherwise the
+ * mode's screen shows as usual.
  */
 #include "ui.h"
 #include "fb.h"
@@ -23,7 +26,10 @@ static const uint32_t PAL_TIDES[4]  = {0x02080E, 0x285AC8, 0xF0C85A, 0xE6F0FF};
 static const uint32_t PAL_HUSH[4]   = {0x2848A0, 0x78C8D2, 0x96F0DC, 0xC8FFF0};
 static const uint32_t PAL_BREAK[4]  = {0xB23418, 0xF0C8B4, 0xFAF0E6, 0xFFAA78};
 static const uint32_t PAL_MOTHER[4] = {0x000602, 0x1E8C46, 0x46FF82, 0xC8FFD2};
+/* RUN: Graphic Realism set - ink, steel grey, off-white, lime */
+static const uint32_t PAL_RUN[4]    = {0x0A0A0C, 0x5A5D68, 0xE3E3E5, 0xC0FE04};
 static const uint32_t PAL_OFF[4]    = {0, 0, 0, 0};
+static const uint32_t PAL_LOCK[4]   = {0x000000, 0x3A4458, 0x6A7480, 0xB4BCC8};
 
 /* ------------------------------------------------------------------ visual events */
 #define EVQ 16
@@ -149,10 +155,12 @@ static int live(const comp_t *c)
     return c->state != CS_TITLE && c->m_mode == c->mode;
 }
 
-static const drift_t  D_IDLE;
-static const tides_t  T_IDLE;
-static const hush_t   H_IDLE;
-static const mother_t O_IDLE;
+/* A frame is drawn over many ticks (fb_yield), and the composer may change mode or end the piece
+ * in between, which rewrites c->m as another mode's state. So each frame draws from a copy taken
+ * at its start (ui_frame, no yield in between): the mode shown, whether its state is live, and
+ * the state itself, zeroed when it is not live. */
+static mode_state_t M;
+static uint8_t      m_mode, m_on;
 
 static uint32_t elapsed_s(const comp_t *c)
 {
@@ -169,7 +177,7 @@ static void readouts(const comp_t *c, const char *xl, const char *xv)
     put_u(b, c->bright, 1);         boxed(x, y, "BRIGHT", b);  y += 30;
     put_hex(b, c->sess_seed & 0xFFFFu, 4); boxed(x, y, "SEED", b); y += 30;
     boxed(x, y, xl, xv);            y += 30;
-    put_u(put_s(b, "# "), c->mode + 1u, 1); boxed(x, y, "SYSTEM", b);
+    put_u(put_s(b, "# "), m_mode + 1u, 1); boxed(x, y, "SYSTEM", b);
     static const char *SL[4] = {"OFF", "30 MIN", "60 MIN", "90 MIN"};
     fb_text(x, 260, "SLEEP", TXT, 1, 1);
     fb_rect(x, 270, x + 80, 280, LINE);
@@ -202,8 +210,8 @@ static void press_a(const comp_t *c, int y, unsigned col)
 /* ------------------------------------------------------------------ DRIFT */
 static void drift(const comp_t *c, int full)
 {
-    const int on = live(c);
-    const drift_t *d = on ? &c->m.d : &D_IDLE;
+    const int on = m_on;
+    const drift_t *d = &M.d;
     char x[16], b[48], *p;
     put_frac2(x, d->tension);
     base(c, "DRIFT", "TENSION", on ? x : "--", full, 244);
@@ -252,8 +260,8 @@ static void drift(const comp_t *c, int full)
 /* ------------------------------------------------------------------ TIDES */
 static void tides(const comp_t *c, int full)
 {
-    const int on = live(c);
-    const tides_t *t = on ? &c->m.t : &T_IDLE;
+    const int on = m_on;
+    const tides_t *t = &M.t;
     char x[16], b[24], *p;
     put_chord(x, t->key, CHORD_VOCAB[(unsigned)t->chord % CHORD_VOCAB_N], 1);
     base(c, "TIDES", "CHORD", on ? x : "--", 0, 0);
@@ -295,8 +303,8 @@ static void tides(const comp_t *c, int full)
 /* ------------------------------------------------------------------ HUSH */
 static void hush(const comp_t *c, int full, int brk)
 {
-    const int on = live(c);
-    const hush_t *h = on ? &c->m.h : &H_IDLE;
+    const int on = m_on;
+    const hush_t *h = &M.h;
     char b[48], *p;
     fb_text(16, 14, "HUSH", TXT, 3, 1);
     fb_text(196, 22, "LOFI CTR", TXT, 1, 2);
@@ -346,8 +354,8 @@ static void hush(const comp_t *c, int full, int brk)
 /* ------------------------------------------------------------------ MOTHER */
 static void mother(const comp_t *c, int full)
 {
-    const int on = live(c);
-    const mother_t *o = on ? &c->m.o : &O_IDLE;
+    const int on = m_on;
+    const mother_t *o = &M.o;
     char x[16], b[40], *p;
     put_frac2(x, o->activity);
     base(c, "MOTHER", "ACTIVITY", on ? x : "--", full, 0);
@@ -388,6 +396,126 @@ static void mother(const comp_t *c, int full)
     press_a(c, 200, HI);
 }
 
+
+/* ------------------------------------------------------------------ RUN */
+/* Graphic Realism: a lime title slab, a halftone running track inside reticle brackets
+ * (the marker laps once per 16 bars), a vertical wordmark, the bar's kick steps, the bass
+ * filter sweep, a hazard block and a barcode drawn from the seed. All original art. */
+static void bracket(int x, int y, int dx, int dy, unsigned c)
+{
+    fb_hline(x, x + dx * 10, y, c);
+    fb_hline(x, x + dx * 10, y + dy, c);
+    fb_vline(x, y, y + dy * 10, c);
+    fb_vline(x + dx, y, y + dy * 10, c);
+}
+
+static void track_pt(int t, int *x, int *y)                 /* t in 0..255 around a stadium */
+{
+    const int cx = 128, cy = 104, a = 44, r = 34;           /* half straight, end radius */
+    const int L = 4 * a + 2 * 314 * r / 100;                /* perimeter, px */
+    int d = t * L / 256;
+    int arc = 314 * r / 100;
+    if (d < 2 * a) { *x = cx - a + d; *y = cy + r; return; }
+    d -= 2 * a;
+    if (d < arc) { int ang = 192 + d * 128 / arc; *x = cx + a + (int)((r * fb_cos(ang)) >> 14); *y = cy - (int)((r * fb_sin(ang)) >> 14); return; }
+    d -= arc;
+    if (d < 2 * a) { *x = cx + a - d; *y = cy - r; return; }
+    d -= 2 * a;
+    int ang = 64 + d * 128 / arc;
+    *x = cx - a + (int)((r * fb_cos(ang)) >> 14);
+    *y = cy - (int)((r * fb_sin(ang)) >> 14);
+}
+
+static void run_screen(const comp_t *c, int full)
+{
+    static const char *SEC[4] = {"WARM UP", "SPRINT", "STRIDE", "BREATHE"};
+    const int on = m_on;
+    const run_t *r = &M.r;
+    char b[40], *p;
+    frame2(2, 2, 317, 285, LINE, 0);
+    fb_fill(6, 6, 224, 32, HI);                              /* title slab */
+    fb_text(12, 9, "RUN", BG, 3, 1);
+    fb_text(104, 11, "PROTOCOL", BG, 1, 0);
+    fb_text(104, 21, "// 05", BG, 1, 0);
+    fb_fill(188, 10, 218, 28, BG);
+    fb_text(193, 15, "05", HI, 1, 1);
+    if (on) put_u(b, r->bpm, 3); else put_s(b, "---");
+    readouts(c, "PACE", b);
+    fb_rect(6, 36, 224, 283, LINE);
+    static const char WM[] = "RUNNER";                       /* vertical wordmark */
+    for (int i = 0; WM[i]; i++) { char ch[2] = {WM[i], 0}; fb_text(11, 46 + i * 11, ch, TXT, 1, 0); }
+    fb_vline(22, 42, 160, LINE);
+
+    if (full) {
+        bracket(30, 54, 1, 1, HI);  bracket(218, 54, -1, 1, HI);
+        bracket(30, 154, 1, -1, HI); bracket(218, 154, -1, -1, HI);
+        if (on)                                              /* halftone infield: dots grow to the left */
+            for (int y = 80; y <= 128; y += 6)
+                for (int x = 92; x <= 164; x += 6) {
+                    int sz = (164 - x) / 24;
+                    fb_fill(x, y, x + sz, y + sz, LINE);
+                }
+        for (int t = 0; t < 256; t += 2) { int x, y; track_pt(t, &x, &y); fb_px(x, y, TXT); }
+        for (int t = 0; t < 256; t += 4) {                   /* inner lane */
+            int x, y; track_pt(t, &x, &y);
+            fb_px(128 + (x - 128) * 5 / 6, 104 + (y - 104) * 5 / 6, LINE);
+        }
+        if (on && r->bpm && c->now > r->t0) {
+            uint64_t lap_ms = 16ull * 240000ull / r->bpm;
+            int x, y;
+            track_pt((int)(((c->now - r->t0) % lap_ms) * 256 / lap_ms), &x, &y);
+            fb_fill(x - 3, y - 3, x + 3, y + 3, HI);
+        }
+    }
+
+    int cy = 166;                                            /* section chip + root */
+    const char *sec = on ? SEC[r->section & 3u] : "STANDBY";
+    int w = fb_text_w(sec, 1, 1);
+    fb_fill(30, cy - 2, 30 + w + 6, cy + 9, HI);
+    fb_text(33, cy, sec, BG, 1, 1);
+    p = put_s(b, "ROOT ");
+    put_note(p, on ? r->bass_root : 0);
+    fb_text(150, cy, b, TXT, 1, 1);
+
+    for (int s = 0; s < 16; s++) {                           /* this bar's kick steps */
+        int x = 30 + s * 11 + (s / 4) * 3;
+        if (r->kicks >> s & 1) fb_fill(x, 184, x + 8, 196, TXT);
+        else fb_rect(x, 184, x + 8, 196, LINE);
+    }
+    for (int i = 0; i < 4; i++) {                            /* bar in the 4-bar phrase */
+        int x = 30 + i * 47;
+        if (on && (r->bar + 3u) % 4u == (uint32_t)i) fb_fill(x, 200, x + 41, 202, HI);
+        else fb_hline(x, x + 41, 201, LINE);
+    }
+
+    fb_text(30, 212, "SWEEP", TXT, 1, 0);
+    fb_rect(72, 211, 218, 219, LINE);
+    if (on) fb_fill(74, 213, 74 + (int)((r->sweep * 142) >> 15), 217, HI);
+
+    if (full) {
+        fb_rect(30, 230, 104, 252, LINE);                     /* hazard block */
+        for (int x = 32; x < 104; x += 8) {
+            int x1 = x + 20 > 102 ? 102 : x + 20;
+            fb_line(x, 250, x1, 250 - (x1 - x), LINE);
+        }
+        uint32_t s = c->sess_seed | 1u;                       /* barcode from the seed */
+        for (int x = 114; x < 216;) {
+            s = s * 1664525u + 1013904223u;
+            int bw = 1 + (int)(s >> 30);
+            if (s & 0x100u) fb_fill(x, 230, x + bw - 1, 246, TXT);
+            x += bw + 1;
+        }
+        put_hex(b, c->sess_seed, 8);
+        fb_text(114, 248, b, LINE, 1, 0);
+    }
+    p = put_s(b, "PULSE ");
+    p = put_note(p, on ? r->bass_root : 0);
+    p = put_s(p, "  PLUCK ");
+    put_note(p, on ? r->pluck_p : 0);
+    fb_text(30, 266, b, TXT, 1, 0);
+    press_a(c, 100, HI);
+}
+
 /* ------------------------------------------------------------------ overlay (Y) */
 static void overlay(const comp_t *c)
 {
@@ -413,6 +541,29 @@ static void overlay(const comp_t *c)
     fb_text(x, y, b, HI, 1, 1);
 }
 
+/* ------------------------------------------------------------------ Pocket lock (D64) */
+static void centre(int y, const char *s, unsigned col, int scale, int spacing)
+{
+    fb_text(160 - fb_text_w(s, scale, spacing) / 2, y, s, col, scale, spacing);
+}
+
+static void lock_screen(const comp_t *c)
+{
+    static const char *NAME[MODE_COUNT] = {"DRIFT", "TIDES", "HUSH", "MOTHER", "RUN"};
+    char b[24];
+    fb_palette(PAL_LOCK);
+    fb_clear(BG);
+    fb_rect(138, 84, 181, 120, LINE);                              /* padlock */
+    fb_fill(150, 96, 169, 108, LINE);
+    fb_arc(159, 84, 14, 18, 0, 128, 8, LINE);
+    fb_arc(159, 84, 11, 15, 0, 128, 8, LINE);
+    centre(140, "LOCKED", HI, 3, 1);
+    centre(186, "HOLD SELECT + START", TXT, 1, 1);
+    centre(200, "FOR 2 SECONDS TO UNLOCK", TXT, 1, 1);
+    put_hms(put_s(put_s(b, NAME[m_mode % MODE_COUNT]), "  "), elapsed_s(c));
+    centre(256, c->state == CS_TITLE ? "STOPPED" : b, LINE, 1, 1);
+}
+
 /* ------------------------------------------------------------------ frame scheduling */
 static uint64_t last_frame;
 static int      started;
@@ -436,21 +587,31 @@ void ui_frame(void)
     }
     started = 1;
     last_frame = c->now;
-    int brk = c->mode == MODE_HUSH && live(c) && c->m.h.section == S_BREAK;
+    m_mode = c->mode;                                              /* this frame's copy (see M) */
+    m_on = (uint8_t)live(c);
+    if (m_on) M = c->m;
+    else { static const mode_state_t idle; M = idle; }
+    int brk = m_mode == MODE_HUSH && m_on && M.h.section == S_BREAK;
+    if (CR(CR_LOCK) & 2u) {
+        lock_screen(c);
+        fb_swap();
+        return;
+    }
     if (c->visuals == 2) {
         fb_palette(PAL_OFF);
         fb_clear(BG);
         fb_swap();
         return;
     }
-    static const uint32_t *const PAL[4] = {PAL_DRIFT, PAL_TIDES, PAL_HUSH, PAL_MOTHER};
-    fb_palette(brk ? PAL_BREAK : PAL[c->mode & 3u]);
+    static const uint32_t *const PAL[MODE_COUNT] = {PAL_DRIFT, PAL_TIDES, PAL_HUSH, PAL_MOTHER, PAL_RUN};
+    fb_palette(brk ? PAL_BREAK : PAL[m_mode % MODE_COUNT]);
     fb_clear(BG);
     int full = c->visuals == 0;
-    switch (c->mode) {
+    switch (m_mode) {
     case MODE_DRIFT: drift(c, full); break;
     case MODE_TIDES: tides(c, full); break;
     case MODE_HUSH:  hush(c, full, brk); break;
+    case MODE_RUN:   run_screen(c, full); break;
     default:         mother(c, full); break;
     }
     if (c->overlay) overlay(c);

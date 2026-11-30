@@ -20,10 +20,12 @@ module tb_settings;
         .st_bright(st_bright), .st_reverb(st_reverb), .st_visuals(st_visuals), .st_sleep(st_sleep),
         .st_seed(st_seed), .cfg_mode(mode), .cfg_density(dens), .cfg_bright(bright), .cfg_reverb(rev),
         .cfg_visuals(vis), .cfg_seed_lock(lock), .cfg_seed(seed), .cfg_sleep(sleep), .settings_seq(seq),
-        .cmd_reseed(reseed));
+        .cmd_reseed(reseed), .cmd_lock(lockcmd));
 
-    integer errs = 0, pulses = 0;
+    integer errs = 0, pulses = 0, lock_pulses = 0;
+    wire        lockcmd;
     always @(posedge clk) if (reseed) pulses = pulses + 1;
+    always @(posedge clk) if (lockcmd) lock_pulses = lock_pulses + 1;
     task bw(input [5:0] k, input [31:0] v);
         begin @(negedge clk); addr = 32'h5000_0000 + 4 * k; wd = v; wr = 1; @(negedge clk) wr = 0; end
     endtask
@@ -77,17 +79,33 @@ module tb_settings;
         // 3. APF echo: read density (5), buttons change it to 4, APF writes 5 back -> ignored
         br(1, v); st_density = 4; s0 = seq; bw(1, v);
         check(seq == s0 && dens == 5, "echo write ignored");
-        // 4. user picks the old stored value (5) in the menu while live is 4 -> applies
-        br(1, v); bw(1, 5); check(seq == s0 + 1 && dens == 5, "menu change applies");
+        // 4. user picks a new value (3) in the menu while live is 4 -> applies
+        br(1, v); bw(1, 3); check(seq == s0 + 1 && dens == 3, "menu change applies");
+        // 4b. the v0.4.4 hardware bug: mode TIDES with the buttons, then a menu Brightness change;
+        // the APF re-sends its stale mode copy (2) with it -> ignored, brightness applies (D61)
+        st_mode = 1; br(0, v); s0 = seq; bw(0, 2); bw(2, 4);
+        check(mode == 2 && seq == s0 + 1 && bright == 4, "stale menu copy of mode ignored");
+        br(0, v); check(v == 1, "mode read stays live TIDES");
+        // the APF's copy changes only through its own writes: a real menu mode change applies
+        bw(0, 3); check(mode == 3 && seq == s0 + 2, "menu mode change applies"); st_mode = 3;
+        bw(2, 3); st_bright = 3;
         // 5. density clamps
-        br(1, v); st_density = 5; bw(1, 9); check(dens == 5, "clamp high (no change)"); bw(1, 0); check(dens == 1, "clamp low");
+        br(1, v); st_density = 5; bw(1, 9); check(dens == 3, "clamp high (= live 5: no change)"); bw(1, 0); check(dens == 1, "clamp low");
         // 6. lock seed: off, then on while running latches the session seed
         bw(5, 0); check(!lock, "unlock"); br(6, v); check(v == st_seed, "unlocked seed read = live");
         bw(5, 1); check(lock && seed == 32'hCAFE0001, "lock latches the session seed");
         // 7. reseed action pulses once per write, echo or not
         bw(8, 1); bw(8, 1); repeat (2) @(negedge clk); check(pulses == 2, "reseed pulses");
+        // 7b. Pocket Lock action (D64): one pulse per write, and it is not a reseed
+        bw(9, 1); repeat (2) @(negedge clk);
+        check(lock_pulses == 1 && pulses == 2, "pocket lock pulse");
         // 8. invalid reverb value ignored
         s0 = seq; bw(3, 3); check(rev == 1 && seq == s0, "reverb 3 ignored"); bw(3, 2); check(rev == 2, "reverb 2"); st_reverb = 2;
+        // 8b. mode 4 (RUN, D67) applies from the menu; 5-7 are ignored
+        s0 = seq; bw(0, 4); check(mode == 4 && seq == s0 + 1, "menu mode 4 (RUN) applies"); st_mode = 4;
+        bw(0, 5); check(mode == 4 && seq == s0 + 1, "menu mode 5 ignored");
+        bw(0, 7); check(mode == 4 && seq == s0 + 1, "menu mode 7 ignored");
+        bw(0, 3); check(mode == 3 && seq == s0 + 2, "menu mode back to MOTHER"); st_mode = 3;
 
         // 9. the v0.4.1 hardware case: menu Density 5 and Brightness 5, mode TIDES with the
         // buttons, Density 4 with the buttons, then Quit / power-off: reset first, then APF reads
@@ -392,7 +410,7 @@ module tb_settings_pwr #(parameter CASE = 0);
             bad3[1] = set3(1, 6, 2, 2, 0, 0);       // density 6
             bad3[2] = set3(1, 4, 0, 2, 0, 0);       // brightness 0
             bad3[3] = set3(1, 4, 7, 2, 0, 0);       // brightness 7
-            bad3[4] = set3(4, 4, 2, 2, 0, 0);       // mode 4
+            bad3[4] = set3(5, 4, 2, 2, 0, 0);       // mode 5 (4 is RUN, D67)
             bad3[5] = set3(1, 4, 2, 3, 0, 0);       // reverb 3
             bad3[6] = set3(1, 4, 2, 2, 3, 0);       // visuals 3
             bad3[7] = set3(1, 4, 2, 2, 0, 0) | 32'h0040_0000;   // a reserved bit
@@ -422,11 +440,11 @@ module tb_settings_pwr #(parameter CASE = 0);
             reset_exit; expect_set(2, 5, 1, 0, 1, 2, "format 2 file: menu file kept"); reset_enter;
             // finally a valid one, still before the composer has run: applied
             restore_menu;
-            load_sav(32'h414D_4253, 32'h0100_0000, 0, set3(3, 1, 5, 1, 2, 3), 0, 0, 0, ck(32'h0100_0000, 0, set3(3, 1, 5, 1, 2, 3)));
-            reset_exit; expect_set(3, 1, 5, 1, 2, 3, "valid file, every field at its limit");
+            load_sav(32'h414D_4253, 32'h0100_0000, 0, set3(4, 1, 5, 1, 2, 3), 0, 0, 0, ck(32'h0100_0000, 0, set3(4, 1, 5, 1, 2, 3)));
+            reset_exit; expect_set(4, 1, 5, 1, 2, 3, "valid file, every field at its limit (RUN)");
             // a menu change, then Reset Exit without a new load (composer not run yet): kept
             menu(1, 3); reset_enter; reset_exit;
-            expect_set(3, 3, 5, 1, 2, 3, "unbooted Reset Exit, no load: no re-apply");
+            expect_set(4, 3, 5, 1, 2, 3, "unbooted Reset Exit, no load: no re-apply");
         end else begin
             // the hardware evidence (2026-10-12, 11:57): the v0.4.3 file, with the menu file
             // restoring Density 5 / Brightness 3 / TIDES / Reverb High from the stale cache.

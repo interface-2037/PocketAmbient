@@ -10,7 +10,7 @@ static comp_t C;
 
 const comp_t *composer_state(void) { return &C; }
 static const mode_ops_t *const MODES[MODE_COUNT] = {
-    &MODE_DRIFT_OPS, &MODE_TIDES_OPS, &MODE_HUSH_OPS, &MODE_MOTHER_OPS };
+    &MODE_DRIFT_OPS, &MODE_TIDES_OPS, &MODE_HUSH_OPS, &MODE_MOTHER_OPS, &MODE_RUN_OPS };
 
 #define GAIN_UNITY     (1u << 23)
 #define FADE_IN_MS     4000u
@@ -18,8 +18,6 @@ static const mode_ops_t *const MODES[MODE_COUNT] = {
 #define SLEEP_FADE_MS  30000u
 #define ECHO_LEN_L     20640u   /* 430 ms */
 #define ECHO_LEN_R     29280u   /* 610 ms */
-
-static uint32_t g_stop_ms;
 
 /* ------------------------------------------------------------------ helpers */
 
@@ -197,12 +195,15 @@ static void set_state(comp_t *c, uint8_t st)
 static void do_start(comp_t *c)
 {
     if (c->state == CS_STOPPING) {           /* change of heart: fade back in */
+        /* The sleep timer starts over: after its own fade-out it would otherwise stop the
+         * piece again in this same tick, and A could not cancel the fade. */
+        c->sleep_start = c->now;
         master_fade(GAIN_UNITY, FADE_IN_MS);
         set_state(c, CS_PLAYING);
         if (c->m_mode != c->mode) mode_begin(c, XFADE_MS);   /* the piece ended during the fade */
         return;
     }
-    c->play_start = c->now;
+    c->play_start = c->sleep_start = c->now;
     set_state(c, CS_PLAYING);
     mode_begin(c, 0);
     master_fade(GAIN_UNITY, FADE_IN_MS);
@@ -210,7 +211,7 @@ static void do_start(comp_t *c)
 
 static void do_stop(comp_t *c, uint32_t fade_ms)
 {
-    g_stop_ms = fade_ms;
+    c->stop_ms = fade_ms;
     master_fade(0, fade_ms);
     set_state(c, CS_STOPPING);
 }
@@ -264,23 +265,59 @@ static void handle_buttons(comp_t *c, uint32_t b)
     /* BTN_SELECT: speaker EQ, reserved for v2 */
 }
 
+/* The buttons also change mode, density, brightness and visuals, and that never updates their
+ * menu registers. So these four are applied only when their register changed since the last
+ * read: a menu change of another setting must not restore their stale menu values (D62). */
 static void read_menu(comp_t *c, int first)
 {
-    uint32_t m = hal_ctrl_read(CR_MODE);
-    c->density = clamp15((int)hal_ctrl_read(CR_DENSITY));
-    c->bright = clamp15((int)hal_ctrl_read(CR_BRIGHT));
+    uint32_t m = hal_ctrl_read(CR_MODE), dn = hal_ctrl_read(CR_DENSITY);
+    uint32_t br = hal_ctrl_read(CR_BRIGHT), vi = hal_ctrl_read(CR_VISUALS);
     uint8_t rv = (uint8_t)(hal_ctrl_read(CR_REVERB) % 3);
-    c->visuals = (uint8_t)(hal_ctrl_read(CR_VISUALS) % 3);
     c->seed_lock = (uint8_t)(hal_ctrl_read(CR_SEED_LOCK) & 1);
     c->user_seed = hal_ctrl_read(CR_SEED);
-    c->sleep_sel = (uint8_t)(hal_ctrl_read(CR_SLEEP) & 3);
+    uint8_t sl = (uint8_t)(hal_ctrl_read(CR_SLEEP) & 3);
+    if (!first && sl != c->sleep_sel) c->sleep_start = c->now;   /* a new setting counts from now */
+    c->sleep_sel = sl;
+    if (first || dn != c->menu_seen[1]) c->density = clamp15((int)dn);
+    if (first || br != c->menu_seen[2]) c->bright = clamp15((int)br);
+    if (first || vi != c->menu_seen[3]) c->visuals = (uint8_t)(vi % 3);
+    uint32_t m_prev = c->menu_seen[0];
+    c->menu_seen[0] = m; c->menu_seen[1] = dn; c->menu_seen[2] = br; c->menu_seen[3] = vi;
     if (first) {
         c->mode = (uint8_t)(m % MODE_COUNT);
         c->reverb = rv;
         return;
     }
     if (rv != c->reverb) { c->reverb = rv; fx_retarget(c, 2000); }
-    if (m % MODE_COUNT != c->mode) do_switch(c, (uint8_t)(m % MODE_COUNT));
+    if (m != m_prev && m % MODE_COUNT != c->mode) do_switch(c, (uint8_t)(m % MODE_COUNT));
+}
+
+/* Resume a save state (D63): after a wake (the core has just booted and sits at the title) or a
+ * Memories load (any state). The settings are already in CR_MODE..CR_SLEEP. The piece that was
+ * playing starts again from its session seed: a fade-in from the title, a crossfade during play.
+ * The elapsed time carries on, so the sleep timer keeps its deadline. A piece that was fading
+ * out is resumed as stopped. */
+static void do_resume(comp_t *c, uint32_t info, uint32_t seed)
+{
+    uint8_t was = c->state, st = (uint8_t)((info >> 22) & 3);
+    if (was != CS_TITLE && c->m_mode != MODE_COUNT) mode_end(c);
+    c->settings_seq = hal_ctrl_read(CR_SETTINGS_SEQ);
+    read_menu(c, 1);
+    new_session_seed(c, seed);
+    if (st == CS_PLAYING) {
+        if (was == CS_PLAYING) {
+            mode_begin(c, XFADE_MS);
+        } else {
+            set_state(c, CS_PLAYING);
+            mode_begin(c, was == CS_STOPPING ? XFADE_MS : 0);
+            master_fade(GAIN_UNITY, FADE_IN_MS);
+        }
+        c->play_start = c->sleep_start = c->now - (uint64_t)(info & 0x3FFFFFu) * 1000u;
+    } else if (was == CS_PLAYING) {
+        do_stop(c, FADE_OUT_MS);      /* the piece has ended: its tail fades, FX change at 0 */
+    } else if (was == CS_TITLE) {
+        fx_retarget(c, 0);
+    }
 }
 
 static void write_status(comp_t *c)
@@ -326,6 +363,11 @@ void composer_tick(void)
     comp_t *c = &C;
     c->now = hal_ticks();
 
+    uint32_t ri = hal_ctrl_read(CR_RESUME);
+    if ((uint8_t)(ri >> 24) != c->resume_seq) {
+        c->resume_seq = (uint8_t)(ri >> 24);
+        do_resume(c, ri, hal_ctrl_read(CR_RESUME_SEED));
+    }
     uint32_t seq = hal_ctrl_read(CR_SETTINGS_SEQ);
     if (seq != c->settings_seq) { c->settings_seq = seq; read_menu(c, 0); }
     if (hal_ctrl_read(CR_CMD) & 1) do_reseed(c);
@@ -359,10 +401,10 @@ void composer_tick(void)
 
     if (c->state == CS_PLAYING && c->sleep_sel) {
         static const uint32_t sleep_min[4] = {0, 30, 60, 90};
-        if (c->now - c->play_start >= (uint64_t)MIN(sleep_min[c->sleep_sel]))
+        if (c->now - c->sleep_start >= (uint64_t)MIN(sleep_min[c->sleep_sel]))
             do_stop(c, SLEEP_FADE_MS);
     }
-    if (c->state == CS_STOPPING && c->now - c->state_t >= (uint64_t)g_stop_ms + 50) {
+    if (c->state == CS_STOPPING && c->now - c->state_t >= (uint64_t)c->stop_ms + 50) {
         /* master gain is now exactly 0: silence everything and go back to the title */
         sched_init(&c->sched);
         voices_kill_all(env_release_ms(50));

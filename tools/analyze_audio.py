@@ -378,7 +378,7 @@ def plot(name, r, outdir):
 
 def mode_of(path):
     b = os.path.basename(path).lower()
-    return 0 if "drift" in b else 1 if "tides" in b else 2 if "hush" in b else 3 if "mother" in b else -1
+    return 0 if "drift" in b else 1 if "tides" in b else 2 if "hush" in b else 3 if "mother" in b else 4 if "run" in b else -1
 
 
 def main():

@@ -12,8 +12,9 @@
  *   --profile N (PC histogram of tick N on stderr)   --eng-cycles N (FIFO estimate, default 700)
  *   --ui (run the screen code with a real-time model)   --frames SEC[,SEC...] (implies --ui: dump
  *   the frame on screen at those times to <prefix>_<ms>.ppm)   --frame-prefix PATH
+ *   --lock SEC (Pocket lock from that time on, D64: CR_LOCK = 3, lock screen showing)
  * Prints instructions per tick (max / mean), an estimate of PicoRV32 cycles and the
- * deepest stack use.
+ * deepest use of the main stack and (with --ui) of the UI coroutine stack.
  *
  * MMIO behaviour mirrors cpu_sys.sv: voice/FX writes go straight to the engine (the engine
  * is idle while the CPU runs a tick), CR_BTN_EVENTS and CR_CMD clear on read, a write to
@@ -34,7 +35,13 @@ static sm_t     g_sm;
 static uint32_t ctrl[CR_NUM_REGS];
 static uint64_t tick, dur_ms;
 static FILE    *out;
-static uint32_t min_sp = RAM_BYTES, top_sp;
+/* Stack depth. The main stack is the STACK_SIZE bytes below _stack_top (fw/rv/link.ld); crt0
+ * sets sp there first, so it is the highest sp ever seen. Any sp further down belongs to the
+ * UI coroutine stack (an array in .bss, fw/rv/main.c), whose top is the sp it starts with.
+ * The two are measured separately: one top - min over both would span .bss. The half-built
+ * sp of a two-instruction `la sp` (auipc/lui) is skipped, or it would count as stack. */
+#define FW_STACK_BYTES 4096u
+static uint32_t main_top, main_min = ~0u, co_top, co_min = ~0u;
 static int64_t  prof_tick = -1;               /* --profile N: PC histogram of tick N */
 static uint32_t prof[RAM_BYTES / 2];
 
@@ -96,6 +103,7 @@ static double   max_lag;
 typedef struct { uint64_t tick; uint32_t mask; } press_t;
 static press_t presses[4096];
 static int npress, pi_next;
+static uint64_t lock_ms;                      /* --lock: CR_LOCK set from this tick (0 = never) */
 static setscript_t sets[4096];
 static int nset, si_next;
 
@@ -130,6 +138,7 @@ static void deliver_presses(void)
 {
     while (pi_next < npress && presses[pi_next].tick <= tick) ctrl[CR_BTN_EVENTS] |= presses[pi_next++].mask;
     setscript_apply(sets, nset, &si_next, tick, ctrl);
+    if (lock_ms && tick >= lock_ms) ctrl[CR_LOCK] = 3u;
 }
 
 static void fail(const char *what, uint32_t a)
@@ -432,8 +441,16 @@ static void step(void)
     default: fail("illegal instruction", i);
     }
     if (wr && rd) x[rd] = r;
-    if (x[2] > top_sp) top_sp = x[2];
-    if (x[2] && x[2] < min_sp) min_sp = x[2];
+    if (x[2] && op != 0x37 && op != 0x17) {
+        uint32_t sp = x[2];
+        if (sp > main_top) main_top = sp;
+        if (sp + FW_STACK_BYTES >= main_top) {
+            if (sp < main_min) main_min = sp;
+        } else {
+            if (sp > co_top) co_top = sp;
+            if (sp < co_min) co_min = sp;
+        }
+    }
     if ((int64_t)tick == prof_tick && pc < RAM_BYTES) prof[pc >> 1]++;
     pc = npc;
     cyc_total += cyc;
@@ -463,10 +480,10 @@ int main(int argc, char **argv)
 #define ARG(n) (!strcmp(o, n) && ++i < argc)
         if (ARG("--fw")) fw = v;
         else if (ARG("--mode")) {
-            static const char *M[4] = {"drift", "tides", "hush", "mother"};
-            mode = 4;
-            for (uint32_t k = 0; k < 4; k++) if (!strcmp(v, M[k])) mode = k;
-            if (mode == 4) { fprintf(stderr, "unknown mode %s\n", v); return 2; }
+            static const char *M[5] = {"drift", "tides", "hush", "mother", "run"};
+            mode = 99;
+            for (uint32_t k = 0; k < 5; k++) if (!strcmp(v, M[k])) mode = k;
+            if (mode == 99) { fprintf(stderr, "unknown mode %s\n", v); return 2; }
         }
         else if (ARG("--seed")) seed = (uint32_t)strtoul(v, NULL, 0);
         else if (ARG("--density")) density = (uint32_t)atoi(v);
@@ -498,6 +515,7 @@ int main(int argc, char **argv)
             ui_mode = 1;
         }
         else if (ARG("--frame-prefix")) frame_prefix = v;
+        else if (ARG("--lock")) lock_ms = (uint64_t)(atof(v) * 1000.0 + 0.5);
         else if (!strcmp(o, "--ui")) ui_mode = 1;
         else if (ARG("--eng-cycles")) eng_cycles = strtoull(v, NULL, 0);
         else if (!strcmp(o, "--no-autostart")) autostart = 0;
@@ -553,9 +571,11 @@ int main(int argc, char **argv)
                (unsigned long long)eng_cycles, max_lag, max_lag / 1546.875);
     if (!quiet)
         printf("rvsim: %zu-byte image, %llu ticks; instructions/tick max %llu (tick %llu) mean %.0f; "
-               "est. PicoRV32 cycles/tick max %llu mean %.0f; stack used %u bytes\n",
+               "est. PicoRV32 cycles/tick max %llu mean %.0f; main stack used %u of %u bytes\n",
                n, (unsigned long long)tick, (unsigned long long)ins_max, (unsigned long long)max_tick_at,
                (double)ins_sum / (double)tick, (unsigned long long)cyc_max, (double)cyc_sum / (double)tick,
-               top_sp - min_sp);
+               main_top - main_min, FW_STACK_BYTES);
+    if (!quiet && co_top)
+        printf("rvsim: UI coroutine stack used %u bytes (top 0x%04x)\n", co_top - co_min, co_top);
     return 0;
 }

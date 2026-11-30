@@ -11,7 +11,8 @@
 // Audio FIFO: 1024 stereo frames. The I2S side pops one frame per frame tick once the FIFO
 // has first filled to PRIME frames (silence before that); an empty FIFO at a pop is an
 // underrun (counted, last frame repeated). The firmware's worst tick needs ~90 frames of
-// lead (model/rvsim.c), so PRIME = 512 leaves a wide margin.
+// lead (model/rvsim.c), so PRIME = 512 leaves a wide margin. A sustained underrun or a CPU
+// fault mutes the output (D67, below).
 //
 // MMIO (fw/hal/regs.h): voice writes 0x1000_0000, voice STATUS reads (word 31; other voice
 // words read 0), FX writes 0x1000_1000 (word 31 reads the fade gain, others 0), control block
@@ -22,7 +23,8 @@
 
 module cpu_sys #(
     parameter FW_HEX = "core/cpu/composer.hex",
-    parameter [10:0] PRIME = 11'd512
+    parameter [10:0] PRIME = 11'd512,
+    parameter  [9:0] MUTE_FRAMES = 10'd480  // 10 ms of empty FIFO in a row: mute (D67)
 ) (
     input  wire        clk,
     input  wire        rst,
@@ -37,8 +39,11 @@ module cpu_sys #(
     input  wire  [1:0] cfg_sleep,
     input  wire        cmd_reseed,         // pulse
     input  wire [31:0] settings_seq,
+    input  wire [31:0] resume_info,        // CR_RESUME / CR_RESUME_SEED: save state to resume (D63)
+    input  wire [31:0] resume_seed,
     input  wire [31:0] rtc_epoch,
-    input  wire [15:0] btn_edge,           // pressed-edge pulses (debounced), regs.h BTN_* bits
+    input  wire [15:0] btn_edge,           // pressed-edge pulses (synchronised, edge-detected), regs.h BTN_* bits
+    input  wire  [1:0] lock_state,         // Pocket lock (D64): bit0 locked, bit1 lock screen showing
     // firmware load (dev builds: APF data slot over the bridge, D50); used only while the CPU
     // is held in reset, otherwise ignored
     input  wire        fw_we,
@@ -205,6 +210,8 @@ module cpu_sys #(
             5'd27: ctrl_rd = {21'd0, fifo_min};
             5'd28: ctrl_rd = {16'd0, underruns};
             5'd29: ctrl_rd = diag_frame;
+            5'd30: ctrl_rd = resume_info;
+            5'd31: ctrl_rd = resume_seed;
             5'd16, 5'd17, 5'd18, 5'd19, 5'd20, 5'd21, 5'd22, 5'd23, 5'd24, 5'd25: ctrl_rd = st_r[r];
             default: ctrl_rd = 32'd0;
         endcase
@@ -260,8 +267,8 @@ module cpu_sys #(
                         end
                         2'd2: begin
                             mem_ready <= 1'b1;
-                            if (mem_addr_c[6:2] >= 5'd16 && mem_addr_c[6:2] <= 5'd25) st_r[mem_addr_c[6:2]] <= mem_wdata;
-                            if (mem_addr_c[6:2] == 5'd14 && q == Q_CPU) begin   // CR_TICK_DONE
+                            if (!mem_addr_c[7] && mem_addr_c[6:2] >= 5'd16 && mem_addr_c[6:2] <= 5'd25) st_r[mem_addr_c[6:2]] <= mem_wdata;
+                            if (!mem_addr_c[7] && mem_addr_c[6:2] == 5'd14 && q == Q_CPU) begin   // CR_TICK_DONE
                                 q <= Q_START; n_left <= 6'd48;
                                 tick_cycles <= cyc;
                                 if (cyc > tick_cycles_max) tick_cycles_max <= cyc;
@@ -284,9 +291,11 @@ module cpu_sys #(
                         end
                         2'd2: begin
                             mem_ready <= 1'b1;
-                            mem_rdata <= ctrl_rd(mem_addr_c[6:2]);
-                            if (mem_addr_c[6:2] == 5'd10) btn_evt <= 16'd0;   // clear-on-read
-                            if (mem_addr_c[6:2] == 5'd8) cmd_evt <= 1'b0;
+                            // words 32-63: word 32 = CR_LOCK (D64), the rest read 0
+                            mem_rdata <= !mem_addr_c[7] ? ctrl_rd(mem_addr_c[6:2]) :
+                                         mem_addr_c[6:2] == 5'd0 ? {30'd0, lock_state} : 32'd0;
+                            if (!mem_addr_c[7] && mem_addr_c[6:2] == 5'd10) btn_evt <= 16'd0;   // clear-on-read
+                            if (!mem_addr_c[7] && mem_addr_c[6:2] == 5'd8) cmd_evt <= 1'b0;
                         end
                         default: begin mem_ready <= 1'b1; mem_rdata <= 32'd0; end
                     endcase
@@ -328,22 +337,47 @@ module cpu_sys #(
         if (push) fifo[wp] <= {out_l, out_r};
         fifo_q <= fifo[rp];
     end
-    reg pop_d;
+    // Mute (D67): a CPU fault (trap or bus error, sticky until reset: the red screen) or
+    // MUTE_FRAMES frame ticks in a row with an empty FIFO (a stalled CPU) mutes the output. The
+    // held last frame decays to 0 over ~15 ms (x -= x/128 per frame, then 0 within -128..127) instead
+    // of staying as a DC offset. A stall also un-primes the FIFO, so play resumes only after it
+    // has refilled to PRIME frames; a fault mutes until reset. Short underruns (< MUTE_FRAMES)
+    // still repeat the last frame.
+    reg         pop_d;
+    reg   [9:0] dry;                        // frame ticks in a row with an empty FIFO
+    reg         muted;
+    wire        fault = trap || bus_err;
+    // x - (x >>> 7) with the arithmetic shift written out as a sign extension (plain bit
+    // vectors: Quartus 25.1 crashed in its adder balancing on the signed-wire form)
+    wire [15:0] dl = pcm_l - {{7{pcm_l[15]}}, pcm_l[15:7]};
+    wire [15:0] dr = pcm_r - {{7{pcm_r[15]}}, pcm_r[15:7]};
+    wire        small_l = pcm_l[15:7] == 9'h000 || pcm_l[15:7] == 9'h1FF;   // -128 <= x < 128
+    wire        small_r = pcm_r[15:7] == 9'h000 || pcm_r[15:7] == 9'h1FF;
+    localparam [9:0] DRY_LAST = MUTE_FRAMES - 10'd1;
     always @(posedge clk) begin
         pop_d <= pop;
         if (rst) begin
             wp <= 10'd0; rp <= 10'd0; fifo_level <= 11'd0; primed <= 1'b0; underruns <= 16'd0;
-            fifo_min <= 11'h7FF; pcm_l <= 16'd0; pcm_r <= 16'd0;
+            fifo_min <= 11'h7FF; pcm_l <= 16'd0; pcm_r <= 16'd0; dry <= 10'd0; muted <= 1'b0;
         end else begin
             if (push) wp <= wp + 10'd1;
             if (pop) rp <= rp + 10'd1;
             fifo_level <= fifo_level + {10'd0, push} - {10'd0, pop};
-            if (fifo_level >= PRIME) primed <= 1'b1;
+            if (fifo_level >= PRIME) begin primed <= 1'b1; if (!fault) muted <= 1'b0; end
             if (frame_tick && primed) begin
                 if (fifo_level == 11'd0) underruns <= (underruns == 16'hFFFF) ? underruns : underruns + 16'd1;
                 if (fifo_level < fifo_min) fifo_min <= fifo_level;
+                if (fifo_level != 11'd0) dry <= 10'd0;
+                else if (dry == DRY_LAST) begin dry <= 10'd0; muted <= 1'b1; primed <= 1'b0; end
+                else dry <= dry + 10'd1;
             end
-            if (pop_d) begin pcm_l <= fifo_q[31:16]; pcm_r <= fifo_q[15:0]; end
+            if (fault) muted <= 1'b1;
+            if (muted || fault) begin
+                if (frame_tick) begin
+                    pcm_l <= small_l ? 16'd0 : dl;
+                    pcm_r <= small_r ? 16'd0 : dr;
+                end
+            end else if (pop_d) begin pcm_l <= fifo_q[31:16]; pcm_r <= fifo_q[15:0]; end
         end
     end
 endmodule
