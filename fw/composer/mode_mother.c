@@ -369,10 +369,13 @@ typedef struct {
     uint8_t  high;                   /* a high sound: obeys the refractory rule */
     uint8_t  tick;                   /* 1: percussive pulses (ticks): they decay to silence over the gate */
     uint8_t  skip;                   /* chance per pulse that it is silent, /256 (gaps: room to breathe) */
-    uint16_t b_sweep;                /* bed: ms for one up-and-down swing b_lo <-> b_hi (0 = one glide over the body) */
+    uint16_t b_sweep;                /* bed: ms for one up-and-down swing b_lo <-> b_hi (0 = one glide over the body,
+                                        BB_SWEEP_TICK = each swing ends on a tick: the band turns round at every pulse) */
 } burble_t;
 
 enum { BB_READOUT, BB_TICKTACK, BB_TACKITY, BB_TICKITY, BB_BLURP, BB_N };
+#define BB_SWEEP_TICK 1
+#define BB_USE 0x1Du                 /* burbles in rotation: ticktack is parked (Branden: not working yet) */
 
 static const burble_t BURBLE[BB_N] = {
     /* readout (clip 14.1-16.7 s): ~11 pulses/s, a quiet lead-in, then the body. By ear (Branden): clunky and
@@ -389,11 +392,12 @@ static const burble_t BURBLE[BB_N] = {
                       {220, 2, {4700, 5200}, 60, 16000, 0}},
                      0, 0, 0, 0, 1, 1, 0, 0},
     /* tackity (clip 22.6-24.5 s): irregular 4-6 kHz ticks ~40 ms apart, a 1.28 kHz blip under some. By ear:
-     * a part swinging up and down, a scrape: a noise band under the ticks swings 1.5 <-> 3.4 kHz every 0.7 s */
+     * a part swinging up and down, a scrape: a noise band under the ticks swings 1.5 <-> 3.4 kHz, turning round
+     * on every tick (each swing ends with a tick) */
     [BB_TACKITY] = {40, 20, 8, 2, 1800, 100, 0, 32767, 120, 12000,
                     10677, 11394, 5000, 6000, 0,
                     {{110, 1, {8748}, 20, 2500, 0}, {0}},
-                    9000, 10700, 5000, 2500, 1, 0, 0, 700},
+                    9000, 10700, 5000, 2500, 1, 0, 0, BB_SWEEP_TICK},
     /* tickity (clip 18.2-19.4 s): ~16 pulses/s, a quiet lead-in, then the body, which stops dead. By ear:
      * clunky and muffled: low noise thuds (0.25-0.9 kHz) with a decaying low knock */
     [BB_TICKITY] = {62, 8, 32, 8, 650, 100, 550, 7000, 10, 8000,
@@ -463,6 +467,7 @@ static void bb_begin(comp_t *c, int k)
     O.bb_t = 0;
     O.bb_end = b->lead + b->len + prng_range(&c->r_rhythm, -(int32_t)b->len_jit, b->len_jit);
     O.bb_next = 0;
+    O.bb_sw = 1;
     if (b->b_lo) {                                        /* bed: pink noise band, gliding over the body */
         vparams_t p = {0};
         p.algo = ALGO_NOISE; p.noise = NOISE_PINK; p.fmode = FMODE_BP;
@@ -472,7 +477,7 @@ static void bb_begin(comp_t *c, int k)
         p.amp = (uint32_t)mul_q15(b->b_amp, O.bb_amp); p.pan = pan; p.send_rev = 9000;
         voice_setup(O.bb_v[3], &p);
         trigger(c, O.bb_v[3], 3000, SEC(5));
-        hal_vwrite((unsigned)O.bb_v[3], VR_CUT_SLEW, slew_code(b->b_sweep ? b->b_sweep / 4 : (uint32_t)O.bb_end / 2));
+        hal_vwrite((unsigned)O.bb_v[3], VR_CUT_SLEW, slew_code(b->b_sweep == BB_SWEEP_TICK ? b->per / 3 : b->b_sweep ? b->b_sweep / 4 : (uint32_t)O.bb_end / 2));
         hal_vwrite((unsigned)O.bb_v[3], VR_CUTOFF, svf_coef_hz(pitch_hz(b->b_hi)));
     }
     if (b->high) hi_start(c);
@@ -491,6 +496,10 @@ static void bb_pulse(comp_t *c)
     const burble_t *b = &BURBLE[O.bb_k];
     O.bb_next = b->per + prng_range(&c->r_rhythm, -(int32_t)b->per_jit, b->per_jit);
     if (b->skip && prng_range(&c->r_rhythm, 0, 255) < b->skip) return;      /* a gap */
+    if (b->b_sweep == BB_SWEEP_TICK && owned(c, O.bb_v[3])) {               /* the swing turns round on this tick */
+        O.bb_sw ^= 1;
+        hal_vwrite((unsigned)O.bb_v[3], VR_CUTOFF, svf_coef_hz(pitch_hz(O.bb_sw ? b->b_hi : b->b_lo)));
+    }
     int32_t sh = mul_q15(bb_shape(b, O.bb_t, O.bb_end), O.bb_amp);
     int32_t w = prng_range(&c->r_timbre, -32768, 32767);
     sh = clampi(mod_q15(sh, w, b->lvl_jit), 0, 32767);
@@ -521,6 +530,7 @@ static void bb_tick(comp_t *c)
     if (O.bb_k < 0) {                                     /* idle: start the first burble whose wait is over */
         for (int k = 0; k < BB_N; k++) {
             if (O.bb_wait[k] > 0) continue;
+            if (!(BB_USE & (1u << k))) { O.bb_wait[k] = 0x7FFFFFFF; continue; }
             if (!bb_solo_on(k)) { O.bb_wait[k] = 0x7FFFFFFF; continue; }
             if (BURBLE[k].high && O.hi_block > 0) { O.bb_wait[k] = O.hi_block + SOLO_PACE(prng_range(&c->r_rhythm, 1000, 30000)); continue; }
             O.bb_wait[k] = wait_ms(c, BB_CALM_MS[k], BB_BUSY_MS[k]);
@@ -536,7 +546,7 @@ static void bb_tick(comp_t *c)
     O.bb_t++;
     {   /* a swinging bed: the band swings up and down, b_sweep ms per swing (a scrape) */
         const burble_t *b = &BURBLE[O.bb_k];
-        int32_t half = b->b_sweep / 2;
+        int32_t half = b->b_sweep > BB_SWEEP_TICK ? b->b_sweep / 2 : 0;
         if (half && O.bb_t % half == 0 && owned(c, O.bb_v[3]))
             hal_vwrite((unsigned)O.bb_v[3], VR_CUTOFF, svf_coef_hz(pitch_hz((O.bb_t / half) & 1 ? b->b_lo : b->b_hi)));
     }
