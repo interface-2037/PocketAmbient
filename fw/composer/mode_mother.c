@@ -10,7 +10,7 @@
  *  - Data chirr: sine pulses at the clip's 2.63 kHz, ~21 per second, 2nd/3rd harmonic as in the clip,
  *    fading out over ~0.8 s. Its level is the clip's level relative to the hum minus CHIRR_MARGIN_DB.
  *  - Single tones at 430 / 490 / 700 / 750 / 910 / 1950 Hz, the clip's mid-register tones.
- *  - Vent hiss (broadband air release) and clunk (heavy low thump), both rare.
+ *  - Clunk (heavy low thump), rare. The vent hiss was cut by ear (Branden): MOTHER_VENT_HISS.
  *  - Coolant / pipe flow (low resonant noise beds and gurgles): optional, MOTHER_PIPE_FLOW.
  *  - Motion tracker: NOT IN THE CLIP, kept by decision as a very rare event (~1-4 h apart). Not tuned.
  * Cut because they are not in the clip (D66): relays, servos, disk/tape drives, thermal pings, readout ticks.
@@ -50,8 +50,8 @@
 #define BED_AIR_HZ   6500
 #define BED_AIR_RESO 3000
 #define BED_AIR_AMP   0
-#define BED_AMP_A  3900
-#define BED_AMP_B  3900
+#define BED_AMP_A  0                /* bed off by ear (Branden): the hum alone, no noise under it. Set >0 to bring it back. */
+#define BED_AMP_B  0
 #define HUM_REF          9000        /* voice amp of a 0 dB partial at full hum level (g = 1.0) */
 #define HUM_REF_MEAN     4000        /* ... at the mean swell: the level everything else is measured against */
 #define CHIRR_MARGIN_DB  3           /* the chirr sits this far below the clip's level re the hum (it was piercing) */
@@ -120,6 +120,10 @@ extern uint32_t g_mother_solo, g_mother_solo_div;
 #define SOLO_BED 0
 #define SOLO_READOUT 0
 #define SOLO_TONE0 0
+#endif
+
+#ifndef MOTHER_VENT_HISS
+#define MOTHER_VENT_HISS 0           /* vent hiss: cut by ear (Branden did not like it); the code stays for reference */
 #endif
 
 #ifndef MOTHER_PIPE_FLOW
@@ -362,6 +366,7 @@ static void tone_tick(comp_t *c)
 
 /* ------------------------------------------------------- vent hiss / clunk */
 
+#if MOTHER_VENT_HISS
 #define HISS_VOICES 3                /* three summed noise voices: one cannot reach the clip's level over the hum */
 static void vent_tick(comp_t *c)
 {
@@ -388,6 +393,7 @@ static void vent_tick(comp_t *c)
     int32_t len = HISS_LEN_MS;
     O.vent_off = len - len / 4 + prng_range(&c->r_rhythm, 0, len / 2);    /* +/-25% */
 }
+#endif
 
 
 /* clunk: a heavy low thump. The clip's is modal (a metal structure ringing), so it is rebuilt from sine pairs
@@ -473,7 +479,7 @@ static void hum_start(comp_t *c)
         voice_setup(O.room_v, &p);
         trigger(c, O.room_v, 0, MIN(40));
     }
-    if (SOLO_ON(SOLO_BED)) {                              /* mid-register bed: the 0.3-5 kHz air of a busy room */
+    if (BED_AMP_A + BED_AMP_B > 0 && SOLO_ON(SOLO_BED)) { /* mid-register bed: the 0.3-5 kHz air of a busy room */
         static const int32_t HZ[2] = {BED_HZ_A, BED_HZ_B};
         static const int32_t AMP[2] = {BED_AMP_A, BED_AMP_B};
         for (int i = 0; i < 2; i++) {
@@ -592,7 +598,7 @@ static void mother_start(comp_t *c)
     for (int i = 0; i <= CLUNK_VOICES; i++) O.clunk_v[i] = -1;
     O.gurgle_v = O.ping_v = -1;
     O.tone_v = O.room_v = -1;
-    for (int i = 0; i < HISS_VOICES; i++) O.vent_v[i] = -1;
+    for (int i = 0; i < 3; i++) O.vent_v[i] = -1;
     O.chirr_left = 0; O.chirr_off = O.tone_off = O.vent_off = O.clunk_off = 0;
     O.hi_block = 0;
     O.chirr_next = SOLO_PACE(prng_range(&c->r_rhythm, 30000, 90000));
@@ -638,7 +644,9 @@ static void mother_tick(comp_t *c)
     chirr_tick(c);
     readout_tick(c);
     tone_tick(c);
+#if MOTHER_VENT_HISS
     vent_tick(c);
+#endif
     clunk_tick(c);
     tracker_tick(c);
 }
