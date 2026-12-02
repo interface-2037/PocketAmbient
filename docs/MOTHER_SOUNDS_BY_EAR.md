@@ -71,3 +71,12 @@ the hum. The rebuilds' table amps are calibrated at event level `BB_LVL_MEAN`.
 - Note: should sound like "bickeh-bookah-backah-bicky-bop". Pass 3: ~9 syllables/s, a knock plus a decaying
   vowel-like tone (1.95 kHz / 560 / 900 / 1250 Hz).
 - Note: "isn't working, let's not worry about it for now." Parked (out of `BB_USE`); code kept.
+
+## Peaks normalized (2026-12-02)
+- Note (on the 2-minute mix): "normalize the peaks, it's a bit too jarring."
+- Measured each sound solo: 50 ms peak over the mean hum was beep +19, blurp +18, readout +13, chirr +12, tickity +7,
+  tackity +3.5 dB. All six scaled to about +8 dB (beep -11, blurp -10, readout -4.6, chirr -3.8, tickity +0.6, tackity
+  +4.5 dB), and per-event variation narrowed from about -6..+2 dB to -2.5..+2 dB (`BB_LVL_VAR 8000`).
+- New values: `BEEP_TONE_AMP 6840`, `BEEP_N1_AMP 1140`, `BEEP_N2_AMP 8550`, `CHIRR_LEVEL_Q15 7100`; readout n/tone/bed
+  19300/5300/1470; tackity 10080/4200/4200; tickity 21400/9630; blurp n/bed 2780/8650.
+- The faint single tones (430/492/700/910 Hz, -7 to -24 dB re hum) were left alone.

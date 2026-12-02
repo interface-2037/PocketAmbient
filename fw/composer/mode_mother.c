@@ -56,7 +56,7 @@
 #define HUM_REF          4500        /* voice amp of a 0 dB partial at full hum level (g = 1.0) */
 #define HUM_REF_MEAN     2000        /* ... at the mean swell: the level everything else is measured against */
 #define CHIRR_MARGIN_DB  3           /* the chirr sits this far below the clip's level re the hum (it was piercing) */
-#define CHIRR_LEVEL_Q15  11000        /* chirr voice amp = HUM_REF_MEAN * 10^((5.5 - CHIRR_MARGIN_DB)/20); recalibrated by measurement */
+#define CHIRR_LEVEL_Q15  7100         /* chirr voice amp = HUM_REF_MEAN * 10^((5.5 - CHIRR_MARGIN_DB)/20); recalibrated by measurement */
 
 /* hum partials: Hz -> cents; levels re the strongest partial (dB). Voices pair partials (SUB: two sines). */
 static const int32_t HUM_C0[MOTHER_HUM_VOICES] = {4806, 5030, 4596, 5212, 3135};   /* 131.3 149.4 116.3 166.0 50.0 */
@@ -381,9 +381,9 @@ static const burble_t BURBLE[BB_N] = {
     /* readout (clip 14.1-16.7 s): ~11 pulses/s, a quiet lead-in, then the body. By ear (Branden): clunky and
      * muffled ticks, not bleeps: each pulse is a low noise thud (0.2-0.8 kHz) and a decaying low knock */
     [BB_READOUT] = {91, 10, 40, 10, 1900, 300, 450, 9000, 250, 9000,
-                    5500, 7900, 7000, 32767, 1,
-                    {{200, 4, {4900, 5400, 5900, 6300}, 40, 9000, 6000}, {0}},
-                    6000, 6800, 24000, 2500, 1, 1, 0, 0},
+                    5500, 7900, 7000, 19300, 1,
+                    {{200, 4, {4900, 5400, 5900, 6300}, 40, 5300, 6000}, {0}},
+                    6000, 6800, 24000, 1470, 1, 1, 0, 0},
     /* ticktack (clip 28.7-30.7 s; replaces the old 1.95 kHz tone). By ear: "bickeh-bookah-backah-bicky-bop",
      * syllables ~9/s: a knock ("b") plus a decaying vowel-like tone (~1.95 kHz / 560 / 900 / 1250 Hz) */
     [BB_TICKTACK] = {115, 40, 75, 25, 1650, 200, 0, 32767, 150, 10000,
@@ -396,23 +396,26 @@ static const burble_t BURBLE[BB_N] = {
      * on every tick (each swing ends with a tick). Everything half an octave below the clip, by ear: ticks ~2.8-4.2 kHz,
      * blip ~0.9 kHz, scrape ~1.05 <-> 2.4 kHz */
     [BB_TACKITY] = {40, 20, 8, 2, 1800, 100, 0, 32767, 120, 12000,
-                    10077, 10794, 5000, 6000, 0,
-                    {{110, 1, {8148}, 20, 2500, 0}, {0}},
-                    8400, 10100, 5000, 2500, 1, 0, 0, BB_SWEEP_TICK},
+                    10077, 10794, 5000, 10080, 0,
+                    {{110, 1, {8148}, 20, 4200, 0}, {0}},
+                    8400, 10100, 5000, 4200, 1, 0, 0, BB_SWEEP_TICK},
     /* tickity (clip 18.2-19.4 s): ~16 pulses/s, a quiet lead-in, then the body, which stops dead. By ear:
      * clunky and muffled: low noise thuds (0.25-0.9 kHz) with a decaying low knock */
     [BB_TICKITY] = {62, 8, 32, 8, 650, 100, 550, 7000, 10, 8000,
-                    5800, 8000, 7000, 20000, 1,
-                    {{180, 4, {5000, 5500, 6000, 6400}, 40, 9000, 6000}, {0}},
+                    5800, 8000, 7000, 21400, 1,
+                    {{180, 4, {5000, 5500, 6000, 6400}, 40, 9630, 6000}, {0}},
                     0, 0, 0, 0, 0, 1, 0, 0},
     /* blurp (clip 31.1-31.9 s): fast 29 pulses/s of 3-5 kHz noise over a low rumble rising ~80 -> 150 Hz
      * (the clip's 200-330 Hz rumble, moved down and up in level by ear: more bass) */
     [BB_BLURP] = {34, 1, 8, 2, 600, 80, 60, 9000, 60, 5000,
-                  10100, 10900, 5000, 9000, 0,
+                  10100, 10900, 5000, 2780, 0,
                   {{0}, {0}},
-                  3900, 5000, 4000, 28000, 0, 0, 0, 0},
+                  3900, 5000, 4000, 8650, 0, 0, 0, 0},
 };
 #define BB_LVL_MEAN 26000            /* Q15: the event level the table amps are calibrated at */
+#define BB_LVL_VAR   8000            /* per-event level variation, about -2.5..+2 dB (was 16000: peaks too jarring) */
+/* Peaks normalized by ear (Branden, "a bit too jarring"): beep, blurp, readout, chirr, tickity and tackity all peak
+ * about +8 dB over the mean hum (50 ms windows). Amps below were scaled from the clip levels to get there. */
 static const int32_t BB_CALM_MS[BB_N] = {420000, 420000, 540000, 480000, 600000};
 static const int32_t BB_BUSY_MS[BB_N] = {150000, 150000, 200000, 180000, 240000};
 
@@ -537,7 +540,7 @@ static void bb_tick(comp_t *c)
             O.bb_wait[k] = wait_ms(c, BB_CALM_MS[k], BB_BUSY_MS[k]);
             {   /* table amps are the clip's level at BB_LVL_MEAN; each event varies about -6..+2 dB around it */
                 int32_t w = prng_range(&c->r_timbre, -32768, 32767);
-                O.bb_amp = clampi(mod_q15(BB_LVL_MEAN, w, 16000), 0, 32767);
+                O.bb_amp = clampi(mod_q15(BB_LVL_MEAN, w, BB_LVL_VAR), 0, 32767);
             }
             bb_begin(c, k);
             break;
@@ -563,10 +566,10 @@ static void bb_tick(comp_t *c)
 #ifndef BEEP_DIR
 #define BEEP_DIR       1             /* 1: the tones rise, as in the clip; -1: they fall */
 #endif
-#define BEEP_TONE_AMP  24000
+#define BEEP_TONE_AMP  6840
 #define BEEP_H3        2600          /* 3rd harmonic re the fundamental (-22 dB) */
-#define BEEP_N1_AMP    4000
-#define BEEP_N2_AMP    30000
+#define BEEP_N1_AMP    1140
+#define BEEP_N2_AMP    8550
 #define BEEP_CALM_MS 360000
 #define BEEP_BUSY_MS 120000
 static void beep_tone(comp_t *c, int32_t cents, uint32_t glide_ms)
@@ -592,7 +595,7 @@ static void beep_tick(comp_t *c)
         O.beep_next = wait_ms(c, BEEP_CALM_MS, BEEP_BUSY_MS);
         for (int i = 0; i < 3; i++) if (role(c, &O.beep_v[i]) < 0) return;
         int32_t w = prng_range(&c->r_timbre, -32768, 32767);
-        O.beep_amp = clampi(mod_q15(BB_LVL_MEAN, w, 16000), 0, 32767);
+        O.beep_amp = clampi(mod_q15(BB_LVL_MEAN, w, BB_LVL_VAR), 0, 32767);
         uint16_t pan = c_pan_rand(c, 3000);
         vparams_t p = {0};
         p.algo = ALGO_SUB; p.wave = BEEP_H3;
