@@ -41,6 +41,12 @@
 #define READOUT_BUSY_MS 150000
 #define HIGH_REFRACT_MS  90000       /* chirr / 1.95 kHz tone: at least this long between starts */
 #define HIGH_CENTS         9300      /* ~1.8 kHz: "high" for the refractory rule and its test */
+/* duration variation (Branden: "considerable variation on the duration of each sound, through repetition or pace").
+ * Per event, Q8 (256 = as measured): pace scales pulse spacing and pulse length; length scales the body. */
+#define VAR_PACE_LO   180           /* 0.7x: faster */
+#define VAR_PACE_HI   384           /* 1.5x: slower */
+#define VAR_LEN_LO    128           /* 0.5x */
+#define VAR_LEN_HI    640           /* 2.5x */
 
 /* ---- levels. Q15 voice amplitudes derive from one reference: the hum's strongest partial (HUM_REF at the
  * mean swell). Other sounds are the clip's level relative to the hum, in dB, from the catalog. ---- */
@@ -263,7 +269,9 @@ static void chirr_tick(comp_t *c)
         uint32_t pan = (uint32_t)c_pan_rand(c, 1500);
         chirr_patch(c, O.chirr_v[0], O.chirr_cents, CHIRR_H2_Q15, pan);
         chirr_patch(c, O.chirr_v[1], O.chirr_cents + 1902, 0, pan);       /* 3 f */
-        O.chirr_n = O.chirr_left = CHIRR_PULSES;
+        O.chirr_n = CHIRR_PULSES;                         /* length varies: start 0-13 pulses into the train (14-27 pulses) */
+        O.chirr_left = (int16_t)prng_range(&c->r_rhythm, CHIRR_PULSES - 13, CHIRR_PULSES);
+        O.chirr_pace = (int16_t)prng_range(&c->r_rhythm, VAR_PACE_LO, VAR_PACE_HI);   /* and its pace */
         hi_start(c);
     }
     if (owned(c, O.chirr_v[0]) && owned(c, O.chirr_v[1])) {
@@ -276,7 +284,7 @@ static void chirr_tick(comp_t *c)
         trigger(c, O.chirr_v[1], O.chirr_cents + 1902, SEC(2));
         O.chirr_off = CHIRR_GATE_MS + prng_range(&c->r_rhythm, -2, 2);
     }
-    if (--O.chirr_left > 0) O.chirr_next = prng_range(&c->r_rhythm, 43, 52);
+    if (--O.chirr_left > 0) O.chirr_next = prng_range(&c->r_rhythm, 43, 52) * O.chirr_pace >> 8;
     else O.chirr_next = wait_ms(c, CHIRR_CALM_MS, CHIRR_BUSY_MS);
 }
 
@@ -469,7 +477,9 @@ static void bb_begin(comp_t *c, int k)
     for (int i = 0; i < 2; i++) if (b->t[i].prob) bb_setup_tone(O.bb_v[1 + i], b->t[i].h2, pan, b->tick ? b->gate : 0);
     O.bb_k = (int8_t)k;
     O.bb_t = 0;
-    O.bb_end = b->lead + b->len + prng_range(&c->r_rhythm, -(int32_t)b->len_jit, b->len_jit);
+    O.bb_pace = (int16_t)prng_range(&c->r_rhythm, VAR_PACE_LO, VAR_PACE_HI);
+    O.bb_end = b->lead + ((b->len + prng_range(&c->r_rhythm, -(int32_t)b->len_jit, b->len_jit)) *
+                          prng_range(&c->r_rhythm, VAR_LEN_LO, VAR_LEN_HI) >> 8);
     O.bb_next = 0;
     O.bb_sw = 1;
     if (b->b_lo) {                                        /* bed: pink noise band, gliding over the body */
@@ -498,7 +508,7 @@ static int32_t bb_shape(const burble_t *b, int32_t t, int32_t end)
 static void bb_pulse(comp_t *c)
 {
     const burble_t *b = &BURBLE[O.bb_k];
-    O.bb_next = b->per + prng_range(&c->r_rhythm, -(int32_t)b->per_jit, b->per_jit);
+    O.bb_next = (b->per + prng_range(&c->r_rhythm, -(int32_t)b->per_jit, b->per_jit)) * O.bb_pace >> 8;
     if (b->skip && prng_range(&c->r_rhythm, 0, 255) < b->skip) return;      /* a gap */
     if (b->b_sweep == BB_SWEEP_TICK && owned(c, O.bb_v[3])) {               /* the swing turns round on this tick */
         O.bb_sw ^= 1;
@@ -524,7 +534,8 @@ static void bb_pulse(comp_t *c)
         hal_vwrite((unsigned)v, VR_AMP, (uint32_t)mul_q15(t->amp, sh));
         trigger(c, v, pc, SEC(2));
     }
-    O.bb_off = b->gate + prng_range(&c->r_rhythm, -(int32_t)b->gate_jit, b->gate_jit);
+    O.bb_off = (b->gate + prng_range(&c->r_rhythm, -(int32_t)b->gate_jit, b->gate_jit)) * O.bb_pace >> 8;
+    if (O.bb_off < 2) O.bb_off = 2;
 }
 
 static void bb_tick(comp_t *c)
@@ -588,6 +599,28 @@ static void beep_noise(comp_t *c, int i, uint32_t hz, uint32_t reso, int32_t amp
     hal_vwrite(v, VR_AMP, (uint32_t)mul_q15(amp, O.beep_amp));
     trigger(c, O.beep_v[1 + i], 3000, SEC(2));
 }
+/* the script: step times (ms at pace 1.0). Each event: pitch shifted by up to +/-2 semitones, the rises scaled
+ * 0.6-1.4x, pace 0.7-1.5x, and the second half (burst + rising tone) played 1-3 times. */
+static const uint16_t BEEP_T[] = {0, 55, 70, 150, 230, 315, 395, 430, 460, 540, 700};
+#define BEEP_REPEAT_STEP 5           /* repeats jump back to step 5 (the second burst) */
+static void beep_step(comp_t *c, int k)
+{
+    int32_t p = O.beep_p, rise = O.beep_rise;
+    switch (k) {
+    case 0:  beep_noise(c, 0, 1000, 14000, BEEP_N1_AMP / 2); beep_noise(c, 1, 5500, 9000, BEEP_N1_AMP / 8); break;
+    case 1:  beep_tone(c, 7718 + p, 0); trigger(c, O.beep_v[0], 7718 + p, SEC(2)); break;          /* 707 Hz */
+    case 2:  off(c, O.beep_v[1]); off(c, O.beep_v[2]); break;
+    case 3:  beep_tone(c, 7718 + p + BEEP_DIR * (113 * rise >> 8), 50); break;                     /* -> 753 */
+    case 4:  beep_tone(c, 7718 + p + BEEP_DIR * (205 * rise >> 8), 50); break;                     /* -> 796 */
+    case 5:  off(c, O.beep_v[0]);
+             beep_noise(c, 0, 450, 20000, BEEP_N2_AMP); beep_noise(c, 1, 2250, 9000, BEEP_N2_AMP / 3); break;
+    case 6:  off(c, O.beep_v[1]); off(c, O.beep_v[2]); break;
+    case 7:  beep_tone(c, 7728 + p, 0); trigger(c, O.beep_v[0], 7728 + p, SEC(2)); break;          /* 711 Hz */
+    case 8:  beep_tone(c, 7728 + p + BEEP_DIR * (143 * rise >> 8), 50); break;                     /* -> 770 */
+    case 9:  off(c, O.beep_v[0]); break;
+    default: break;
+    }
+}
 static void beep_tick(comp_t *c)
 {
     if (O.beep_t < 0) {
@@ -596,10 +629,14 @@ static void beep_tick(comp_t *c)
         for (int i = 0; i < 3; i++) if (role(c, &O.beep_v[i]) < 0) return;
         int32_t w = prng_range(&c->r_timbre, -32768, 32767);
         O.beep_amp = clampi(mod_q15(BB_LVL_MEAN, w, BB_LVL_VAR), 0, 32767);
+        O.beep_p = (int16_t)prng_range(&c->r_harm, -200, 200);
+        O.beep_rise = (int16_t)prng_range(&c->r_harm, 154, 358);              /* rise 0.6x .. 1.4x (Q8) */
+        O.beep_pace = (int16_t)prng_range(&c->r_rhythm, VAR_PACE_LO, VAR_PACE_HI);
+        O.beep_rep = (int8_t)prng_range(&c->r_rhythm, 0, 2);
         uint16_t pan = c_pan_rand(c, 3000);
         vparams_t p = {0};
         p.algo = ALGO_SUB; p.wave = BEEP_H3;
-        p.pinc0 = pitch_inc(7718); p.pinc1 = pitch_inc(7718 + 1902);
+        p.pinc0 = pitch_inc(7718 + O.beep_p); p.pinc1 = pitch_inc(7718 + O.beep_p + 1902);
         p.fmode = FMODE_BYPASS; p.reso = 32767;
         p.attack = env_attack_ms(35); p.decay = env_decay_ms(1000); p.sustain = 32768;
         p.release = env_release_ms(40);
@@ -610,24 +647,23 @@ static void beep_tick(comp_t *c)
             hal_vwrite((unsigned)O.beep_v[1 + i], VR_ATTACK, env_attack_ms(8));
             hal_vwrite((unsigned)O.beep_v[1 + i], VR_RELEASE, env_release_ms(40));
         }
-        O.beep_t = 0;
+        O.beep_t = 0;                                     /* script clock, Q8 ms */
+        O.beep_k = 0;
     }
-    int32_t t = O.beep_t++;
-    switch (t) {
-    case 0:   beep_noise(c, 0, 1000, 14000, BEEP_N1_AMP / 2); beep_noise(c, 1, 5500, 9000, BEEP_N1_AMP / 8); break;
-    case 70:  off(c, O.beep_v[1]); off(c, O.beep_v[2]); break;
-    case 55:  beep_tone(c, 7718, 0); trigger(c, O.beep_v[0], 7718, SEC(2)); break;    /* 707 Hz */
-    case 150: beep_tone(c, 7718 + BEEP_DIR * 113, 50); break;                         /* -> 753 */
-    case 230: beep_tone(c, 7718 + BEEP_DIR * 205, 50); break;                         /* -> 796 */
-    case 315: off(c, O.beep_v[0]);
-              beep_noise(c, 0, 450, 20000, BEEP_N2_AMP); beep_noise(c, 1, 2250, 9000, BEEP_N2_AMP / 3); break;
-    case 395: off(c, O.beep_v[1]); off(c, O.beep_v[2]); break;
-    case 430: beep_tone(c, 7728, 0); trigger(c, O.beep_v[0], 7728, SEC(2)); break;    /* 711 Hz */
-    case 460: beep_tone(c, 7728 + BEEP_DIR * 143, 50); break;                         /* -> 770 */
-    case 540: off(c, O.beep_v[0]); break;
-    case 700: O.beep_t = -1; break;
-    default: break;
+    int32_t ms = O.beep_t >> 8;
+    while (O.beep_k < (int8_t)(sizeof BEEP_T / sizeof BEEP_T[0]) && ms >= BEEP_T[O.beep_k]) {
+        int k = O.beep_k++;
+        beep_step(c, k);
+        if (k == 9 && O.beep_rep > 0) {                   /* repeat the second half */
+            O.beep_rep--;
+            O.beep_k = BEEP_REPEAT_STEP;
+            O.beep_t = (int32_t)BEEP_T[BEEP_REPEAT_STEP] << 8;
+            ms = BEEP_T[BEEP_REPEAT_STEP];
+            break;
+        }
+        if (k == 10) { O.beep_t = -1; return; }
     }
+    O.beep_t += (256 * 256) / O.beep_pace;               /* pace 1.5x slower -> the clock runs at 1/1.5 */
 }
 
 /* ------------------------------------------------------------ single tones */
@@ -665,7 +701,7 @@ static void tone_tick(comp_t *c)
     voice_setup(O.tone_v, &p);
     trigger(c, O.tone_v, cents, SEC(3));
     int32_t gate = TONE_GATE[k];
-    O.tone_off = gate - gate / 3 + prng_range(&c->r_rhythm, 0, gate * 2 / 3);   /* +/-33% */
+    O.tone_off = gate / 2 + prng_range(&c->r_rhythm, 0, gate * 3 / 2);          /* 0.5x .. 2x */
     if (k == TONE_HIGH) hi_start(c);
 }
 

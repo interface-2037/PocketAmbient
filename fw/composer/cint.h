@@ -153,6 +153,8 @@ typedef struct {
     int32_t  bb_wait[5];            /* ms until each burble may start */
     int      beep_v[3];
     int32_t  beep_t, beep_next, beep_amp;
+    int16_t  beep_p, beep_rise, beep_pace, bb_pace, chirr_pace;   /* per-event pitch offset, rise scale, pace (Q8) */
+    int8_t   beep_k, beep_rep;
     /* motion tracker: not in the clip, kept by decision */
     int      ping_v;
     int32_t  ping_next, ping_off, distance, approach, close_ms;

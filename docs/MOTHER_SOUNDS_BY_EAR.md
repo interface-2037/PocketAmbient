@@ -80,3 +80,17 @@ the hum. The rebuilds' table amps are calibrated at event level `BB_LVL_MEAN`.
 - New values: `BEEP_TONE_AMP 6840`, `BEEP_N1_AMP 1140`, `BEEP_N2_AMP 8550`, `CHIRR_LEVEL_Q15 7100`; readout n/tone/bed
   19300/5300/1470; tackity 10080/4200/4200; tickity 21400/9630; blurp n/bed 2780/8650.
 - The faint single tones (430/492/700/910 Hz, -7 to -24 dB re hum) were left alone.
+
+## Variation: beep and durations (2026-12-02)
+- Question: "how random will these sounds be?" Everything but the beep varied per tick or per event; the beep repeated.
+- Note: "make your recommended changes to beep" and "considerable variation on the duration of each sound, either
+  through repetition or pace."
+- beep (`beep_tick`, `BEEP_T[]` script): per event, pitch shift +/-200 cents (`beep_p`), rises scaled 0.6-1.4x
+  (`beep_rise`, Q8), pace 0.7-1.5x (`beep_pace`), and the second half (burst + rising tone) played 1-3 times
+  (`beep_rep`). Measured lengths now 0.6-1.5 s (was 0.7 s every time).
+- Burbles (readout, tickity, tackity, blurp): per event, pace 0.7-1.5x (`bb_pace`: pulse spacing and pulse length) and
+  body length 0.5-2.5x. Knobs: `VAR_PACE_LO/HI` (180/384), `VAR_LEN_LO/HI` (128/640). E.g. readout now 2-5 s.
+- Chirr: 14-27 pulses (starts part-way into the train) and pace 0.7-1.5x.
+- Single tones: length 0.5-2x (was +/-33%).
+- Listening: `renders/clip_sounds/variation/<sound>_6_events.wav` (six consecutive events over the hum).
+- Note: "all sound great." Variation approved as is.
