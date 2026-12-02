@@ -47,6 +47,7 @@ document are facts still to be checked on hardware.
 | v0.5.0 | sleep / wake through a resume save state (D63; passed on hardware as a sleep-only build), menu changes no longer undo button changes (D61, D62), MOTHER rework (D60). Combined build: hardware test pending |
 | v0.6.0 | v0.5.0 + Pocket lock (D64: hold Select + Start 2 s; passed on hardware as a lock-only build v0.5.1 / v0.5.2, together with D62). Combined build **passed on hardware** (2026-10-18) |
 | v0.7.0 | RUN, a fifth mode (D68): menu, save file and save state accept mode 0-4; the firmware fits the 64 KB CPU RAM with `-Oz` on its cold code. **Passed on hardware** (2026-11-30) |
+| v0.7.1 | MOTHER rebuilt by ear (D69): no noise bed or vent hiss; six sounds recreated from the reference (beep, blurp, readout, tickity, tackity, chirr) with per-event pitch, pace and length variation; peaks evened out. **Passed on hardware** (2026-12-02) |
 
 ## Layout
 

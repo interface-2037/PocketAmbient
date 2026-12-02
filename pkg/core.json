@@ -7,8 +7,8 @@
             "description": "Generative ambient music: DRIFT, TIDES, HUSH, MOTHER and RUN.",
             "author": "interface2037",
             "url": "https://github.com/interface-2037/PocketAmbient",
-            "version": "0.7.0",
-            "date_release": "2026-11-30"
+            "version": "0.7.1",
+            "date_release": "2026-12-02"
         },
         "framework": {
             "target_product": "Analogue Pocket",
