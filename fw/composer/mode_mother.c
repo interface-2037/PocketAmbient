@@ -392,12 +392,13 @@ static const burble_t BURBLE[BB_N] = {
                       {220, 2, {4700, 5200}, 60, 16000, 0}},
                      0, 0, 0, 0, 1, 1, 0, 0},
     /* tackity (clip 22.6-24.5 s): irregular 4-6 kHz ticks ~40 ms apart, a 1.28 kHz blip under some. By ear:
-     * a part swinging up and down, a scrape: a noise band under the ticks swings 1.5 <-> 3.4 kHz, turning round
-     * on every tick (each swing ends with a tick) */
+     * a part swinging up and down, a scrape: a noise band under the ticks swings between two ends, turning round
+     * on every tick (each swing ends with a tick). Everything half an octave below the clip, by ear: ticks ~2.8-4.2 kHz,
+     * blip ~0.9 kHz, scrape ~1.05 <-> 2.4 kHz */
     [BB_TACKITY] = {40, 20, 8, 2, 1800, 100, 0, 32767, 120, 12000,
-                    10677, 11394, 5000, 6000, 0,
-                    {{110, 1, {8748}, 20, 2500, 0}, {0}},
-                    9000, 10700, 5000, 2500, 1, 0, 0, BB_SWEEP_TICK},
+                    10077, 10794, 5000, 6000, 0,
+                    {{110, 1, {8148}, 20, 2500, 0}, {0}},
+                    8400, 10100, 5000, 2500, 1, 0, 0, BB_SWEEP_TICK},
     /* tickity (clip 18.2-19.4 s): ~16 pulses/s, a quiet lead-in, then the body, which stops dead. By ear:
      * clunky and muffled: low noise thuds (0.25-0.9 kHz) with a decaying low knock */
     [BB_TICKITY] = {62, 8, 32, 8, 650, 100, 550, 7000, 10, 8000,
