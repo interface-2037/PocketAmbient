@@ -18,7 +18,8 @@ import tempfile
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 RENDER = os.path.join(ROOT, "build", "render.exe" if os.name == "nt" else "render")
 FILES = {"drift": "fw/composer/mode_drift.c", "tides": "fw/composer/mode_tides.c",
-         "hush": "fw/composer/mode_hush.c", "mother": "fw/composer/mode_mother.c"}
+         "hush": "fw/composer/mode_hush.c", "mother": "fw/composer/mode_mother.c",
+         "run": "fw/composer/mode_run.c"}
 # MOTHER is sparse and peaky: -21.5 LUFS keeps its peaks out of the limiter (still -20 +/- 3)
 TARGET = {"mother": -21.5}
 

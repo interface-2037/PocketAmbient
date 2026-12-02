@@ -10,7 +10,7 @@
 #include "voices.h"
 #include "harmony.h"
 
-enum { MODE_DRIFT, MODE_TIDES, MODE_HUSH, MODE_MOTHER, MODE_COUNT };
+enum { MODE_DRIFT, MODE_TIDES, MODE_HUSH, MODE_MOTHER, MODE_RUN, MODE_COUNT };
 enum { CS_TITLE, CS_PLAYING, CS_STOPPING };
 enum { W_DENSITY, W_BRIGHT, W_REGISTER, W_TENSION, W_COUNT };
 
@@ -28,6 +28,7 @@ enum {
     EV_D_UNUSED,
     EV_T_UNUSED,
     EV_H_BAR, EV_H_HIT,
+    EV_R_BAR, EV_R_HIT,
 };
 
 /* visual events: [31:24] kind, payload below */
@@ -161,6 +162,21 @@ typedef struct {
     uint8_t  alert;
 } mother_t;
 
+enum { R_WARMUP, R_SPRINT, R_STRIDE, R_BREATHE };
+typedef struct {
+    uint32_t bpm;
+    uint64_t bar_us;                /* start of the current bar, microseconds since t0 */
+    uint64_t t0;
+    uint32_t bar;
+    uint8_t  section, sec_left, sec_bar, kick_pat;
+    uint8_t  fig, phrase, root, pending_key;    /* bass figure, 4-bar root walk, key root pc */
+    uint8_t  bass_root, pluck_p;    /* for the screen: current phrase root, last pluck (MIDI) */
+    uint16_t kicks;                 /* this bar's kick steps, bit n = 16th n */
+    int32_t  sweep;                 /* Q15 bass filter opening */
+    int      pad_v[3];
+} run_t;
+typedef union { drift_t d; tides_t t; hush_t h; mother_t o; run_t r; } mode_state_t;
+
 typedef struct comp comp_t;
 typedef struct {
     const char *name;
@@ -176,6 +192,8 @@ struct comp {
     uint32_t user_seed, sess_seed;
     uint8_t  seed_lock;
     uint64_t now, play_start, state_t;
+    uint64_t sleep_start;           /* the sleep timer counts from here (start, A in its fade, new setting) */
+    uint32_t stop_ms;               /* length of the fade-out in progress */
     uint32_t settings_seq;
     uint32_t menu_seen[4];          /* CR_MODE, CR_DENSITY, CR_BRIGHT, CR_VISUALS as last read (D62) */
     uint8_t  resume_seq;            /* CR_RESUME sequence last handled (D63) */
@@ -186,10 +204,10 @@ struct comp {
     fxset_t  fx_cur, fx_tgt;
     uint32_t fx_ramp;
     uint8_t  m_mode;                /* mode whose state c->m holds; MODE_COUNT = none (D53) */
-    union { drift_t d; tides_t t; hush_t h; mother_t o; } m;
+    mode_state_t m;
 };
 
-extern const mode_ops_t MODE_DRIFT_OPS, MODE_TIDES_OPS, MODE_HUSH_OPS, MODE_MOTHER_OPS;
+extern const mode_ops_t MODE_DRIFT_OPS, MODE_TIDES_OPS, MODE_HUSH_OPS, MODE_MOTHER_OPS, MODE_RUN_OPS;
 
 /* read-only view of the composer for the UI (fw/ui) */
 const comp_t *composer_state(void);

@@ -13,7 +13,7 @@
  *  - Clunk (heavy low thump), rare. The vent hiss was cut by ear (Branden): MOTHER_VENT_HISS.
  *  - Coolant / pipe flow (low resonant noise beds and gurgles): optional, MOTHER_PIPE_FLOW.
  *  - Motion tracker: NOT IN THE CLIP, kept by decision as a very rare event (~1-4 h apart). Not tuned.
- * Cut because they are not in the clip (D66): relays, servos, disk/tape drives, thermal pings, readout ticks.
+ * Cut because they are not in the clip (D69): relays, servos, disk/tape drives, thermal pings, readout ticks.
  *
  * Conductor: `system_activity` wanders slowly (weather + random walk + the density setting) and scales how
  * often everything happens (calm = long waits, busy = short). Sounds above ~1.5 kHz (the chirr and the

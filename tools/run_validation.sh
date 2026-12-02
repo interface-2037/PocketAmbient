@@ -10,7 +10,7 @@ JOBS=${2:-8}
 PY=${PYTHON:-python}
 RENDER=./build/render${EXE-.exe}
 [ -x "$RENDER" ] || RENDER=./build/render
-MODES=${MODES:-drift tides hush mother}
+MODES=${MODES:-drift tides hush mother run}
 OUT=reports/$(date +%Y-%m-%d)-$LEVEL${TAG:+-$TAG}
 WORK=$OUT/work
 mkdir -p "$WORK"
@@ -38,7 +38,7 @@ for ((t = 5; t < 1800; t += 5)); do
   b=$([ $((t / 5 % 3)) = 0 ] && echo B || echo RIGHT)
   presses="$presses${presses:+,}$t:$b"
 done
-[ "$MODES" = "drift tides hush mother" ] && echo "switch-stress --mode drift --seed 9 --minutes 30 --density 5 --press $presses" >> "$jobs_file"
+[ "$MODES" = "drift tides hush mother run" ] && echo "switch-stress --mode drift --seed 9 --minutes 30 --density 5 --press $presses" >> "$jobs_file"
 
 run_one() {
   name=$1; shift

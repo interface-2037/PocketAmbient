@@ -1,4 +1,4 @@
-# MOTHER accuracy report (branch `mother-accuracy`, D66)
+# MOTHER accuracy report (branch `mother-accuracy`, D69)
 
 **Status: complete with accepted misses. Analyzer, tests, firmware and regression pass. The top three whole-mode octave bands miss by decision (see "Blocker"); the failed solo bands below are reported, best attempts kept.**
 Nothing was pushed, main is untouched, no bitstream was built, nothing was written to the SD card.

@@ -4,7 +4,7 @@
  *   render --mode drift --seed 123 --density 3 --brightness 3 --hours 8 --out drift.wav
  *
  * Options:
- *   --mode drift|tides|hush|mother    --seed N           --density 1..5   --brightness 1..5
+ *   --mode drift|tides|hush|mother|run   --seed N           --density 1..5   --brightness 1..5
  *   --reverb 0..2              --sleep 0..3       --hours/--minutes/--seconds N
  *   --out FILE (.wav, RF64 when > 4 GB; anything else = raw s16le stereo)
  *   --events FILE.csv          composer trace (tick,kind,a,b,c)
@@ -212,7 +212,7 @@ int main(int argc, char **argv)
 #define ARG(name) (!strcmp(a, name) && v && ++i)
         if (ARG("--mode")) {
             mode = !strcmp(v, "drift") ? 0 : !strcmp(v, "tides") ? 1 : !strcmp(v, "hush") ? 2 :
-                   !strcmp(v, "mother") ? 3 : 99;
+                   !strcmp(v, "mother") ? 3 : !strcmp(v, "run") ? 4 : 99;
             if (mode == 99) { fprintf(stderr, "unknown mode %s\n", v); return 2; }
         }
         else if (ARG("--seed")) seed = (uint32_t)strtoul(v, NULL, 0);
