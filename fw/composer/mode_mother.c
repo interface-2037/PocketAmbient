@@ -369,41 +369,43 @@ typedef struct {
     uint8_t  high;                   /* a high sound: obeys the refractory rule */
     uint8_t  tick;                   /* 1: percussive pulses (ticks): they decay to silence over the gate */
     uint8_t  skip;                   /* chance per pulse that it is silent, /256 (gaps: room to breathe) */
+    uint16_t b_sweep;                /* bed: ms for one up-and-down swing b_lo <-> b_hi (0 = one glide over the body) */
 } burble_t;
 
 enum { BB_READOUT, BB_TICKTACK, BB_TACKITY, BB_TICKITY, BB_BLURP, BB_N };
 
 static const burble_t BURBLE[BB_N] = {
-    /* readout (clip 14.1-16.7 s): ~11 pulses/s, broadband 0.3-3 kHz noise and one bleep per pulse at
-     * ~450 / 740 / 950 / 2670 Hz; a quiet lead-in, then the body */
-    [BB_READOUT] = {91, 10, 28, 8, 1900, 300, 450, 9000, 250, 9000,
-                    6740, 9900, 8000, 32767, 1,
-                    {{140, 4, {7790, 9122, 8130, 9960}, 25, 2500, 0}, {0}},
-                    6500, 7300, 24000, 2500, 1, 1, 0},
-    /* ticktack (clip 28.7-30.7 s; replaces the old 1.95 kHz tone): legato data notes at ~1.95-2.5 kHz over
-     * ~0.5-1.1 kHz, pitches from the clip's strongest lines */
-    [BB_TICKTACK] = {60, 20, 14, 5, 1650, 200, 0, 32767, 150, 12000,
-                     9474, 9897, 4000, 24000, 1,
-                     {{90, 4, {9474, 9564, 9756, 9897}, 30, 1500, 0},
-                      {150, 4, {7142, 7576, 7788, 8438}, 30, 9000, 0}},
-                     0, 0, 0, 0, 1, 1, 30},
-    /* tackity (clip 22.6-24.5 s): irregular 4-6 kHz ticks ~40 ms apart, a 1.28 kHz blip under some */
-    [BB_TACKITY] = {55, 35, 8, 2, 1800, 100, 0, 32767, 120, 16000,
-                    10677, 11394, 5000, 8000, 0,
-                    {{110, 1, {8748}, 20, 4000, 0}, {0}},
-                    0, 0, 0, 0, 1, 0, 80},
-    /* tickity (clip 18.2-19.4 s): ~16 pulses/s of 0.3-2 kHz noise with a low bleep (~500 Hz) in most,
-     * a quiet lead-in, then the body, which stops dead */
-    [BB_TICKITY] = {62, 8, 22, 6, 650, 100, 550, 7000, 10, 8000,
-                    7900, 10000, 18000, 32767, 1,
-                    {{120, 4, {7130, 7210, 7880, 8250}, 30, 2000, 0}, {0}},
-                    0, 0, 0, 0, 0, 1, 0},
-    /* blurp (clip 31.1-31.9 s): fast 29 pulses/s of 3-5 kHz noise over a low rumble rising ~120 -> 220 Hz
+    /* readout (clip 14.1-16.7 s): ~11 pulses/s, a quiet lead-in, then the body. By ear (Branden): clunky and
+     * muffled ticks, not bleeps: each pulse is a low noise thud (0.2-0.8 kHz) and a decaying low knock */
+    [BB_READOUT] = {91, 10, 40, 10, 1900, 300, 450, 9000, 250, 9000,
+                    5500, 7900, 7000, 32767, 1,
+                    {{200, 4, {4900, 5400, 5900, 6300}, 40, 9000, 6000}, {0}},
+                    6000, 6800, 24000, 2500, 1, 1, 0, 0},
+    /* ticktack (clip 28.7-30.7 s; replaces the old 1.95 kHz tone). By ear: "bickeh-bookah-backah-bicky-bop",
+     * syllables ~9/s: a knock ("b") plus a decaying vowel-like tone (~1.95 kHz / 560 / 900 / 1250 Hz) */
+    [BB_TICKTACK] = {115, 40, 75, 25, 1650, 200, 0, 32767, 150, 10000,
+                     9900, 10900, 12000, 5000, 0,
+                     {{255, 4, {9474, 7300, 8200, 8700}, 60, 14000, 5000},
+                      {220, 2, {4700, 5200}, 60, 16000, 0}},
+                     0, 0, 0, 0, 1, 1, 0, 0},
+    /* tackity (clip 22.6-24.5 s): irregular 4-6 kHz ticks ~40 ms apart, a 1.28 kHz blip under some. By ear:
+     * a part swinging up and down, a scrape: a noise band under the ticks swings 1.5 <-> 3.4 kHz every 0.7 s */
+    [BB_TACKITY] = {40, 20, 8, 2, 1800, 100, 0, 32767, 120, 12000,
+                    10677, 11394, 5000, 6000, 0,
+                    {{110, 1, {8748}, 20, 2500, 0}, {0}},
+                    9000, 10700, 5000, 2500, 1, 0, 0, 700},
+    /* tickity (clip 18.2-19.4 s): ~16 pulses/s, a quiet lead-in, then the body, which stops dead. By ear:
+     * clunky and muffled: low noise thuds (0.25-0.9 kHz) with a decaying low knock */
+    [BB_TICKITY] = {62, 8, 32, 8, 650, 100, 550, 7000, 10, 8000,
+                    5800, 8000, 7000, 20000, 1,
+                    {{180, 4, {5000, 5500, 6000, 6400}, 40, 9000, 6000}, {0}},
+                    0, 0, 0, 0, 0, 1, 0, 0},
+    /* blurp (clip 31.1-31.9 s): fast 29 pulses/s of 3-5 kHz noise over a low rumble rising ~80 -> 150 Hz
      * (the clip's 200-330 Hz rumble, moved down and up in level by ear: more bass) */
     [BB_BLURP] = {34, 1, 8, 2, 600, 80, 60, 9000, 60, 5000,
                   10100, 10900, 5000, 9000, 0,
                   {{0}, {0}},
-                  4600, 5700, 4000, 20000, 0, 0, 0},
+                  3900, 5000, 4000, 28000, 0, 0, 0, 0},
 };
 #define BB_LVL_MEAN 26000            /* Q15: the event level the table amps are calibrated at */
 static const int32_t BB_CALM_MS[BB_N] = {420000, 420000, 540000, 480000, 600000};
@@ -470,7 +472,7 @@ static void bb_begin(comp_t *c, int k)
         p.amp = (uint32_t)mul_q15(b->b_amp, O.bb_amp); p.pan = pan; p.send_rev = 9000;
         voice_setup(O.bb_v[3], &p);
         trigger(c, O.bb_v[3], 3000, SEC(5));
-        hal_vwrite((unsigned)O.bb_v[3], VR_CUT_SLEW, slew_code((uint32_t)O.bb_end / 2));
+        hal_vwrite((unsigned)O.bb_v[3], VR_CUT_SLEW, slew_code(b->b_sweep ? b->b_sweep / 4 : (uint32_t)O.bb_end / 2));
         hal_vwrite((unsigned)O.bb_v[3], VR_CUTOFF, svf_coef_hz(pitch_hz(b->b_hi)));
     }
     if (b->high) hi_start(c);
@@ -532,6 +534,12 @@ static void bb_tick(comp_t *c)
         return;
     }
     O.bb_t++;
+    {   /* a swinging bed: the band swings up and down, b_sweep ms per swing (a scrape) */
+        const burble_t *b = &BURBLE[O.bb_k];
+        int32_t half = b->b_sweep / 2;
+        if (half && O.bb_t % half == 0 && owned(c, O.bb_v[3]))
+            hal_vwrite((unsigned)O.bb_v[3], VR_CUTOFF, svf_coef_hz(pitch_hz((O.bb_t / half) & 1 ? b->b_lo : b->b_hi)));
+    }
     if (O.bb_t >= O.bb_end) {                             /* body over: let the last pulse and the bed ring out */
         if (O.bb_off <= 0) bb_stop(c);
         return;
