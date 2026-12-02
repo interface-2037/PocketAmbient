@@ -38,7 +38,9 @@ static uint32_t solo_mask(const char *list)
     static const struct { const char *n; uint32_t m; } T[] = {
         {"hum", 1u << 0}, {"room", 1u << 1}, {"chirr", 1u << 2}, {"hiss", 1u << 3}, {"clunk", 1u << 4},
         {"flow", 1u << 5}, {"tracker", 1u << 6}, {"bed", 1u << 7}, {"readout", 1u << 14}, {"tone", 0x3F00u}, {"tone432", 1u << 8}, {"tone492", 1u << 9},
-        {"tone700", 1u << 10}, {"tone750", 1u << 11}, {"tone910", 1u << 12}, {"tone1950", 1u << 13}};
+        {"tone700", 1u << 10}, {"tone750", 1u << 11}, {"tone910", 1u << 12}, {"tone1950", 1u << 13},
+        {"readout2", 1u << 15}, {"ticktack", 1u << 16}, {"tackity", 1u << 17}, {"tickity", 1u << 18}, {"blurp", 1u << 19},
+        {"beep", 1u << 20}};
     char buf[256];
     strncpy(buf, list, sizeof buf - 1);
     buf[sizeof buf - 1] = 0;

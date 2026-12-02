@@ -145,6 +145,13 @@ typedef struct {
     int      ro_v[3], bed_v[3];
     int32_t  ro_next, ro_off, ro_amp;
     int16_t  ro_left, ro_n;
+    /* clip rebuilds: one burble (pulse train) at a time, and the beep */
+    int      bb_v[4];
+    int8_t   bb_k;                  /* burble playing, -1 = none */
+    int32_t  bb_t, bb_end, bb_next, bb_off, bb_amp;
+    int32_t  bb_wait[5];            /* ms until each burble may start */
+    int      beep_v[3];
+    int32_t  beep_t, beep_next, beep_amp;
     /* motion tracker: not in the clip, kept by decision */
     int      ping_v;
     int32_t  ping_next, ping_off, distance, approach, close_ms;

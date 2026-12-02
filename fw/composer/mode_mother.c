@@ -23,7 +23,8 @@
 
 #define O (c->m.o)
 #define O_BUDGET 24
-#define TRIM     20000               /* loudness calibration (-21.5 LUFS): events are loud against the hum, as in the clip */
+#define TRIM     40000               /* loudness calibration (-21.5 LUFS). Doubled with every voice amp halved (same mix):
+                                       * headroom so the clip rebuilds can reach the clip's level over the hum */
 #define AQ(x)    ((int32_t)((x) * 32768))
 
 /* ---- placement: mean interval (ms) at calm (zero activity) and busy (full activity) system activity.
@@ -52,16 +53,16 @@
 #define BED_AIR_AMP   0
 #define BED_AMP_A  0                /* bed off by ear (Branden): the hum alone, no noise under it. Set >0 to bring it back. */
 #define BED_AMP_B  0
-#define HUM_REF          9000        /* voice amp of a 0 dB partial at full hum level (g = 1.0) */
-#define HUM_REF_MEAN     4000        /* ... at the mean swell: the level everything else is measured against */
+#define HUM_REF          4500        /* voice amp of a 0 dB partial at full hum level (g = 1.0) */
+#define HUM_REF_MEAN     2000        /* ... at the mean swell: the level everything else is measured against */
 #define CHIRR_MARGIN_DB  3           /* the chirr sits this far below the clip's level re the hum (it was piercing) */
-#define CHIRR_LEVEL_Q15  22000        /* chirr voice amp = HUM_REF_MEAN * 10^((5.5 - CHIRR_MARGIN_DB)/20); recalibrated by measurement */
+#define CHIRR_LEVEL_Q15  11000        /* chirr voice amp = HUM_REF_MEAN * 10^((5.5 - CHIRR_MARGIN_DB)/20); recalibrated by measurement */
 
 /* hum partials: Hz -> cents; levels re the strongest partial (dB). Voices pair partials (SUB: two sines). */
 static const int32_t HUM_C0[MOTHER_HUM_VOICES] = {4806, 5030, 4596, 5212, 3135};   /* 131.3 149.4 116.3 166.0 50.0 */
 static const int32_t HUM_C1[MOTHER_HUM_VOICES] = {4835, 6229, 4460, 5463, 3135};   /* 133.5 298.6 107.5 191.8  - */
 static const int32_t HUM_W [MOTHER_HUM_VOICES] = {32768, 5610, 19200, 28900, 0};   /* osc1 level re osc0 */
-static const int32_t HUM_AMP[MOTHER_HUM_VOICES] = {6370, 3540, 1580, 573, 427};    /* HUM_REF * 10^(L/20) */
+static const int32_t HUM_AMP[MOTHER_HUM_VOICES] = {3185, 1770, 790, 287, 214};    /* HUM_REF * 10^(L/20) */
 
 /* chirr: per-pulse level (Q15 re the loudest) from the clip: 27 pulses, ~21 per second */
 #define CHIRR_PULSES 27
@@ -105,6 +106,8 @@ extern uint32_t g_mother_solo, g_mother_solo_div;
 #define SOLO_BED    (1u << 7)
 #define SOLO_READOUT (1u << 14)
 #define SOLO_TONE0  8                /* bits 8..13 = tone types 0..5 */
+#define SOLO_BB0    15               /* bits 15..19 = burbles, 20 = beep */
+#define SOLO_BEEP   (1u << 20)
 #define SOLO_ON(bit) (g_mother_solo == 0 || (g_mother_solo & (bit)))
 #define SOLO_PACE(ms) ((int32_t)(g_mother_solo ? (ms) / (int32_t)(g_mother_solo_div ? g_mother_solo_div : 1) : (ms)))
 #else
@@ -120,6 +123,11 @@ extern uint32_t g_mother_solo, g_mother_solo_div;
 #define SOLO_BED 0
 #define SOLO_READOUT 0
 #define SOLO_TONE0 0
+#define SOLO_BEEP 0
+#endif
+
+#ifndef MOTHER_OLD_SOUNDS
+#define MOTHER_OLD_SOUNDS 0          /* the first readout and clunk, replaced by the clip rebuilds (burbles, beep) */
 #endif
 
 #ifndef MOTHER_VENT_HISS
@@ -279,6 +287,7 @@ static void chirr_tick(comp_t *c)
  * 1.5 kHz, so it is not a "high" sound for the refractory rule. */
 #define READOUT_LV      9000         /* voice amp of the 750 Hz tone; recalibrated by measurement */
 #define READOUT_NOISE_Q15 24000      /* noise burst level re the tone */
+#if MOTHER_OLD_SOUNDS
 static void readout_tick(comp_t *c)
 {
     if (O.ro_off > 0 && --O.ro_off == 0) for (int i = 0; i < 3; i++) off(c, O.ro_v[i]);
@@ -326,12 +335,278 @@ static void readout_tick(comp_t *c)
     if (--O.ro_left > 0) O.ro_next = prng_range(&c->r_rhythm, 49, 58);
     else O.ro_next = wait_ms(c, READOUT_CALM_MS, READOUT_BUSY_MS);
 }
+#endif
+
+/* ------------------------------------------------- clip sounds (burbles, beep) */
+
+/* Sounds Branden picked out of the reference clip, rebuilt one at a time. Five are pulse trains
+ * ("burbles"): every pulse is a band of noise at a random centre and/or a short tone at a random pitch
+ * from a small set, over an optional sustained bed. One generator plays all five from a table row, one
+ * burble at a time. Times are ms; pitches and noise centres are MIDI cents. */
+typedef struct {
+    uint8_t  prob;                   /* chance per pulse, /256 (0 = layer off) */
+    uint8_t  n;                      /* pitch set size */
+    int16_t  c[4];                   /* pitch set */
+    int16_t  spread;                 /* +/- cents around the chosen pitch */
+    uint16_t amp;                    /* voice amp */
+    uint16_t h2;                     /* SUB osc B level (2nd harmonic) */
+} bb_tone_t;
+
+typedef struct {
+    uint16_t per, per_jit;           /* pulse period, +/- (uniform) */
+    uint16_t gate, gate_jit;         /* pulse length */
+    uint16_t len, len_jit;           /* body length */
+    uint16_t lead;                   /* quieter lead-in before the body */
+    uint16_t lead_q15;               /* its level re the body */
+    uint16_t fade;                   /* fade-out at the end of the body */
+    uint16_t lvl_jit;                /* per-pulse level variation (mod_q15 depth) */
+    int16_t  n_lo, n_hi;             /* noise band centre range (n_lo = 0: no noise layer) */
+    uint16_t n_reso, n_amp;
+    uint8_t  n_pink;
+    bb_tone_t t[2];
+    int16_t  b_lo, b_hi;             /* bed: noise band centre glides b_lo -> b_hi over the body (0: none) */
+    uint16_t b_reso, b_amp;
+    uint8_t  high;                   /* a high sound: obeys the refractory rule */
+} burble_t;
+
+enum { BB_READOUT, BB_TICKTACK, BB_TACKITY, BB_TICKITY, BB_BLURP, BB_N };
+
+static const burble_t BURBLE[BB_N] = {
+    /* readout (clip 14.1-16.7 s): ~11 pulses/s, broadband 0.3-3 kHz noise and one bleep per pulse at
+     * ~450 / 740 / 950 / 2670 Hz; a quiet lead-in, then the body */
+    [BB_READOUT] = {91, 10, 45, 12, 1900, 300, 450, 9000, 250, 6000,
+                    6740, 9900, 20000, 30000, 1,
+                    {{230, 4, {7790, 9122, 8130, 9960}, 25, 9000, 1000}, {0}},
+                    6500, 7300, 24000, 3500, 1},
+    /* ticktack (clip 28.7-30.7 s; replaces the old 1.95 kHz tone): legato data notes at ~1.95-2.5 kHz over
+     * ~0.5-1.1 kHz, pitches from the clip's strongest lines */
+    [BB_TICKTACK] = {60, 20, 55, 15, 1650, 200, 0, 32767, 150, 9000,
+                     0, 0, 0, 0, 0,
+                     {{240, 4, {9474, 9564, 9756, 9897}, 30, 4000, 0},
+                      {160, 4, {7142, 7576, 7788, 8438}, 30, 6500, 0}},
+                     0, 0, 0, 0, 1},
+    /* tackity (clip 22.6-24.5 s): irregular 4-6 kHz ticks ~40 ms apart, a 1.28 kHz blip under some */
+    [BB_TACKITY] = {40, 20, 8, 2, 1800, 100, 0, 32767, 120, 12000,
+                    10677, 11394, 5000, 6000, 0,
+                    {{110, 1, {8665}, 20, 2500, 0}, {0}},
+                    0, 0, 0, 0, 1},
+    /* tickity (clip 18.2-19.4 s): ~16 pulses/s of 0.3-2 kHz noise with a low bleep (~500 Hz) in most,
+     * a quiet lead-in, then the body, which stops dead */
+    [BB_TICKITY] = {62, 8, 30, 6, 650, 100, 550, 7000, 10, 6000,
+                    7900, 10000, 18000, 9000, 1,
+                    {{230, 4, {7130, 7210, 7880, 8250}, 30, 7000, 3000}, {0}},
+                    0, 0, 0, 0, 0},
+    /* blurp (clip 31.1-31.9 s): fast 29 pulses/s of 3-5 kHz noise over a low rumble rising 200 -> 330 Hz */
+    [BB_BLURP] = {34, 1, 8, 2, 600, 80, 60, 9000, 60, 5000,
+                  9300, 10900, 5000, 9000, 0,
+                  {{0}, {0}},
+                  5520, 6380, 2500, 8000, 0},
+};
+#define BB_LVL_MEAN 26000            /* Q15: the event level the table amps are calibrated at */
+static const int32_t BB_CALM_MS[BB_N] = {420000, 420000, 540000, 480000, 600000};
+static const int32_t BB_BUSY_MS[BB_N] = {150000, 150000, 200000, 180000, 240000};
+
+static int bb_solo_on(int k)
+{
+#ifdef AP_HOST_SOLO
+    return SOLO_ON(1u << (SOLO_BB0 + k));
+#else
+    (void)k; return 1;
+#endif
+}
+
+static void bb_setup_noise(int v, int32_t cents, uint32_t reso, int pink, uint16_t pan, uint32_t decay_ms)
+{
+    vparams_t p = {0};
+    p.algo = ALGO_NOISE; p.noise = pink ? NOISE_PINK : NOISE_WHITE; p.fmode = FMODE_BP;
+    p.cutoff = svf_coef_hz(pitch_hz(cents)); p.reso = reso;
+    p.attack = env_attack_ms(1); p.decay = env_decay_ms(decay_ms); p.sustain = decay_ms < 1000 ? 9000 : 32768;
+    p.release = env_release_ms(6);
+    p.amp = 0; p.pan = pan; p.send_rev = 9000; p.send_echo = 2000;
+    p.slew = slew_code(1);
+    voice_setup(v, &p);
+}
+static void bb_setup_tone(int v, uint32_t h2, uint16_t pan)
+{
+    vparams_t p = {0};
+    p.algo = ALGO_SUB; p.wave = h2;
+    p.pinc0 = pitch_inc(8000); p.pinc1 = pitch_inc(9200);
+    p.fmode = FMODE_BYPASS; p.reso = 32767;
+    p.attack = env_attack_ms(2); p.decay = env_decay_ms(1000); p.sustain = 32768;
+    p.release = env_release_ms(8);
+    p.amp = 0; p.pan = pan; p.send_rev = 9000; p.send_echo = 2500;
+    p.slew = slew_code(1);
+    voice_setup(v, &p);
+}
+
+static void bb_stop(comp_t *c)
+{
+    for (int i = 0; i < 4; i++) off(c, O.bb_v[i]);
+    O.bb_k = -1;
+    O.bb_off = 0;
+}
+
+static void bb_begin(comp_t *c, int k)
+{
+    const burble_t *b = &BURBLE[k];
+    for (int i = 0; i < 4; i++) if (role(c, &O.bb_v[i]) < 0) { bb_stop(c); return; }
+    uint16_t pan = c_pan_rand(c, 3000);
+    if (b->n_lo) bb_setup_noise(O.bb_v[0], b->n_lo, b->n_reso, b->n_pink, pan, b->gate);   /* pulses decay over the gate */
+    for (int i = 0; i < 2; i++) if (b->t[i].prob) bb_setup_tone(O.bb_v[1 + i], b->t[i].h2, pan);
+    O.bb_k = (int8_t)k;
+    O.bb_t = 0;
+    O.bb_end = b->lead + b->len + prng_range(&c->r_rhythm, -(int32_t)b->len_jit, b->len_jit);
+    O.bb_next = 0;
+    if (b->b_lo) {                                        /* bed: pink noise band, gliding over the body */
+        vparams_t p = {0};
+        p.algo = ALGO_NOISE; p.noise = NOISE_PINK; p.fmode = FMODE_BP;
+        p.cutoff = svf_coef_hz(pitch_hz(b->b_lo)); p.reso = b->b_reso;
+        p.attack = env_attack_ms((uint32_t)b->lead + 60); p.decay = env_decay_ms(1000); p.sustain = 32768;
+        p.release = env_release_ms((uint32_t)b->fade + 40);
+        p.amp = (uint32_t)mul_q15(b->b_amp, O.bb_amp); p.pan = pan; p.send_rev = 9000;
+        voice_setup(O.bb_v[3], &p);
+        trigger(c, O.bb_v[3], 3000, SEC(5));
+        hal_vwrite((unsigned)O.bb_v[3], VR_CUT_SLEW, slew_code((uint32_t)O.bb_end / 2));
+        hal_vwrite((unsigned)O.bb_v[3], VR_CUTOFF, svf_coef_hz(pitch_hz(b->b_hi)));
+    }
+    if (b->high) hi_start(c);
+}
+
+/* level of the pulse at time t: lead-in, body, fade-out */
+static int32_t bb_shape(const burble_t *b, int32_t t, int32_t end)
+{
+    if (t < b->lead) return b->lead_q15;
+    if (b->fade && t > end - b->fade) return (int32_t)(((int64_t)(end - t) << 15) / b->fade);
+    return 32767;
+}
+
+static void bb_pulse(comp_t *c)
+{
+    const burble_t *b = &BURBLE[O.bb_k];
+    int32_t sh = mul_q15(bb_shape(b, O.bb_t, O.bb_end), O.bb_amp);
+    int32_t w = prng_range(&c->r_timbre, -32768, 32767);
+    sh = clampi(mod_q15(sh, w, b->lvl_jit), 0, 32767);
+    if (b->n_lo && owned(c, O.bb_v[0])) {
+        unsigned v = (unsigned)O.bb_v[0];
+        hal_vwrite(v, VR_CUTOFF, svf_coef_hz(pitch_hz(prng_range(&c->r_harm, b->n_lo, b->n_hi))));
+        hal_vwrite(v, VR_AMP, (uint32_t)mul_q15(b->n_amp, sh));
+        trigger(c, O.bb_v[0], 3000, SEC(2));             /* trace pitch only: a noise band is not a note */
+    }
+    for (int i = 0; i < 2; i++) {
+        const bb_tone_t *t = &b->t[i];
+        int v = O.bb_v[1 + i];
+        if (!t->prob || !owned(c, v)) continue;
+        if (prng_range(&c->r_harm, 0, 255) >= t->prob) continue;
+        int32_t pc = t->c[prng_range(&c->r_harm, 0, t->n - 1)] + prng_range(&c->r_harm, -t->spread, t->spread);
+        hal_vwrite((unsigned)v, VR_PINC0, pitch_inc(pc));
+        hal_vwrite((unsigned)v, VR_PINC1, pitch_inc(pc + 1200));
+        hal_vwrite((unsigned)v, VR_AMP, (uint32_t)mul_q15(t->amp, sh));
+        trigger(c, v, pc, SEC(2));
+    }
+    O.bb_off = b->gate + prng_range(&c->r_rhythm, -(int32_t)b->gate_jit, b->gate_jit);
+    O.bb_next = b->per + prng_range(&c->r_rhythm, -(int32_t)b->per_jit, b->per_jit);
+}
+
+static void bb_tick(comp_t *c)
+{
+    for (int k = 0; k < BB_N; k++) if (O.bb_wait[k] > 0) O.bb_wait[k]--;
+    if (O.bb_off > 0 && --O.bb_off == 0) for (int i = 0; i < 3; i++) off(c, O.bb_v[i]);
+    if (O.bb_k < 0) {                                     /* idle: start the first burble whose wait is over */
+        for (int k = 0; k < BB_N; k++) {
+            if (O.bb_wait[k] > 0) continue;
+            if (!bb_solo_on(k)) { O.bb_wait[k] = 0x7FFFFFFF; continue; }
+            if (BURBLE[k].high && O.hi_block > 0) { O.bb_wait[k] = O.hi_block + SOLO_PACE(prng_range(&c->r_rhythm, 1000, 30000)); continue; }
+            O.bb_wait[k] = wait_ms(c, BB_CALM_MS[k], BB_BUSY_MS[k]);
+            {   /* table amps are the clip's level at BB_LVL_MEAN; each event varies about -6..+2 dB around it */
+                int32_t w = prng_range(&c->r_timbre, -32768, 32767);
+                O.bb_amp = clampi(mod_q15(BB_LVL_MEAN, w, 16000), 0, 32767);
+            }
+            bb_begin(c, k);
+            break;
+        }
+        return;
+    }
+    O.bb_t++;
+    if (O.bb_t >= O.bb_end) {                             /* body over: let the last pulse and the bed ring out */
+        if (O.bb_off <= 0) bb_stop(c);
+        return;
+    }
+    if (--O.bb_next <= 0) bb_pulse(c);
+}
+
+/* beep (clip 32.0-32.8 s; replaces the old steady 750 Hz tone): a noise burst, a tone rising 707 -> 797 Hz
+ * with its 3rd harmonic, a second burst, then a shorter tone rising 711 -> 770 Hz. A script by time (ms). */
+#define BEEP_TONE_AMP  24000
+#define BEEP_H3        2600          /* 3rd harmonic re the fundamental (-22 dB) */
+#define BEEP_N1_AMP    4000
+#define BEEP_N2_AMP    30000
+#define BEEP_CALM_MS 360000
+#define BEEP_BUSY_MS 120000
+static void beep_tone(comp_t *c, int32_t cents, uint32_t glide_ms)
+{
+    unsigned v = (unsigned)O.beep_v[0];
+    hal_vwrite(v, VR_GLIDE, slew_code(glide_ms));
+    hal_vwrite(v, VR_PINC0, pitch_inc(cents));
+    hal_vwrite(v, VR_PINC1, pitch_inc(cents + 1902));
+    (void)c;
+}
+static void beep_noise(comp_t *c, int i, uint32_t hz, uint32_t reso, int32_t amp)
+{
+    unsigned v = (unsigned)O.beep_v[1 + i];
+    hal_vwrite(v, VR_CUTOFF, svf_coef_hz(hz));
+    hal_vwrite(v, VR_RESO, reso);
+    hal_vwrite(v, VR_AMP, (uint32_t)mul_q15(amp, O.beep_amp));
+    trigger(c, O.beep_v[1 + i], 3000, SEC(2));
+}
+static void beep_tick(comp_t *c)
+{
+    if (O.beep_t < 0) {
+        if (!SOLO_ON(SOLO_BEEP) || --O.beep_next > 0) return;
+        O.beep_next = wait_ms(c, BEEP_CALM_MS, BEEP_BUSY_MS);
+        for (int i = 0; i < 3; i++) if (role(c, &O.beep_v[i]) < 0) return;
+        int32_t w = prng_range(&c->r_timbre, -32768, 32767);
+        O.beep_amp = clampi(mod_q15(BB_LVL_MEAN, w, 16000), 0, 32767);
+        uint16_t pan = c_pan_rand(c, 3000);
+        vparams_t p = {0};
+        p.algo = ALGO_SUB; p.wave = BEEP_H3;
+        p.pinc0 = pitch_inc(7830); p.pinc1 = pitch_inc(7830 + 1902);
+        p.fmode = FMODE_BYPASS; p.reso = 32767;
+        p.attack = env_attack_ms(35); p.decay = env_decay_ms(1000); p.sustain = 32768;
+        p.release = env_release_ms(40);
+        p.amp = (uint32_t)mul_q15(BEEP_TONE_AMP, O.beep_amp); p.pan = pan; p.send_rev = 9000; p.send_echo = 2500;
+        voice_setup(O.beep_v[0], &p);
+        for (int i = 0; i < 2; i++) {
+            bb_setup_noise(O.beep_v[1 + i], 8400, 16000, 1, pan, 1000);
+            hal_vwrite((unsigned)O.beep_v[1 + i], VR_ATTACK, env_attack_ms(8));
+            hal_vwrite((unsigned)O.beep_v[1 + i], VR_RELEASE, env_release_ms(40));
+        }
+        O.beep_t = 0;
+    }
+    int32_t t = O.beep_t++;
+    switch (t) {
+    case 0:   beep_noise(c, 0, 1000, 14000, BEEP_N1_AMP / 2); beep_noise(c, 1, 5500, 9000, BEEP_N1_AMP / 8); break;
+    case 70:  off(c, O.beep_v[1]); off(c, O.beep_v[2]); break;
+    case 55:  beep_tone(c, 7830, 0); trigger(c, O.beep_v[0], 7830, SEC(2)); break;    /* 707 Hz */
+    case 150: beep_tone(c, 7935, 70); break;                                          /* -> 753 */
+    case 230: beep_tone(c, 8045, 70); break;                                          /* -> 797 */
+    case 315: off(c, O.beep_v[0]);
+              beep_noise(c, 0, 450, 20000, BEEP_N2_AMP); beep_noise(c, 1, 2250, 9000, BEEP_N2_AMP / 3); break;
+    case 395: off(c, O.beep_v[1]); off(c, O.beep_v[2]); break;
+    case 430: beep_tone(c, 7835, 0); trigger(c, O.beep_v[0], 7835, SEC(2)); break;    /* 711 Hz */
+    case 460: beep_tone(c, 7975, 60); break;                                          /* -> 770 */
+    case 540: off(c, O.beep_v[0]); break;
+    case 700: O.beep_t = -1; break;
+    default: break;
+    }
+}
 
 /* ------------------------------------------------------------ single tones */
 
 
+#define TONE_USE 0x17u                 /* tones in use: 430 492 700 910. 750 is now the beep, 1950 part of ticktack */
 static int tone_allowed(comp_t *c, int k)
 {
+    if (!(TONE_USE & (1u << k))) return 0;
     if (k == TONE_HIGH && O.hi_block > 0) return 0;       /* the 1.95 kHz tone is a high sound */
 #ifdef AP_HOST_SOLO
     if (g_mother_solo && !(g_mother_solo & (1u << (SOLO_TONE0 + k)))) return 0;
@@ -398,6 +673,7 @@ static void vent_tick(comp_t *c)
 
 /* clunk: a heavy low thump. The clip's is modal (a metal structure ringing), so it is rebuilt from sine pairs
  * whose levels set each octave band (62 / 100+128 / 190+250 / 420 / 800 / 1700 Hz), plus a noise knock at 2.5-5 kHz. */
+#if MOTHER_OLD_SOUNDS
 #define CLUNK_VOICES 6
 #define CLUNK_AIR_AMP 200
 static const int32_t CLUNK_C0[CLUNK_VOICES]  = {4335, 4762, 5921, 9240, 10388, 11562};
@@ -443,6 +719,7 @@ static void clunk_tick(comp_t *c)
     int32_t len = CLUNK_LEN_MS;
     O.clunk_off = len - len / 5 + prng_range(&c->r_rhythm, 0, len * 2 / 5);     /* +/-20% */
 }
+#endif
 
 /* ------------------------------------------------------------------- hum */
 
@@ -475,7 +752,7 @@ static void hum_start(comp_t *c)
         p.cutoff = svf_coef_hz(350); p.reso = 8000;
         p.attack = env_attack_ms(6000); p.decay = env_decay_ms(1000); p.sustain = 32768;
         p.release = env_release_ms(6000);
-        p.amp = 200; p.pan = 16384; p.send_rev = 5000;
+        p.amp = 100; p.pan = 16384; p.send_rev = 5000;
         voice_setup(O.room_v, &p);
         trigger(c, O.room_v, 0, MIN(40));
     }
@@ -538,7 +815,7 @@ static void ping(comp_t *c)
         p.attack = env_attack_ms(0); p.decay = env_decay_ms(220); p.sustain = 0;
         p.release = env_release_ms(150);
         p.fmode = FMODE_LP; p.cutoff = svf_coef_hz(6500); p.reso = 26000;
-        p.amp = 6000; p.pan = 16384; p.send_rev = 9000; p.send_echo = 15000;
+        p.amp = 3000; p.pan = 16384; p.send_rev = 9000; p.send_echo = 15000;
         voice_setup(O.ping_v, &p);
     }
     unsigned v = (unsigned)O.ping_v;
@@ -595,7 +872,7 @@ static void mother_start(comp_t *c)
     O.act_walk = 0;
     O.activity = AQ(0.45);
     for (int i = 0; i < 2; i++) { O.flow_v[i] = -1; O.chirr_v[i] = -1; }
-    for (int i = 0; i <= CLUNK_VOICES; i++) O.clunk_v[i] = -1;
+    for (int i = 0; i < 7; i++) O.clunk_v[i] = -1;
     O.gurgle_v = O.ping_v = -1;
     O.tone_v = O.room_v = -1;
     for (int i = 0; i < 3; i++) O.vent_v[i] = -1;
@@ -610,6 +887,12 @@ static void mother_start(comp_t *c)
     O.bed_v[0] = O.bed_v[1] = O.bed_v[2] = -1;
     O.ro_left = 0; O.ro_off = 0;
     O.ro_next = SOLO_PACE(prng_range(&c->r_rhythm, 40000, 150000));
+    for (int i = 0; i < 4; i++) O.bb_v[i] = -1;
+    for (int i = 0; i < 3; i++) O.beep_v[i] = -1;
+    O.bb_k = -1; O.bb_off = 0;
+    for (int k = 0; k < BB_N; k++) O.bb_wait[k] = SOLO_PACE(prng_range(&c->r_rhythm, 30000, 240000));
+    O.beep_t = -1;
+    O.beep_next = SOLO_PACE(prng_range(&c->r_rhythm, 30000, 150000));
     O.hum_g = 16384;
     hum_start(c);
 #if MOTHER_PIPE_FLOW
@@ -642,12 +925,16 @@ static void mother_tick(comp_t *c)
 #endif
     O.relay_left = O.chirr_left > 0;                      /* status screen: "RELAY BANK" shows a chirr */
     chirr_tick(c);
+#if MOTHER_OLD_SOUNDS
     readout_tick(c);
+    clunk_tick(c);
+#endif
+    bb_tick(c);
+    beep_tick(c);
     tone_tick(c);
 #if MOTHER_VENT_HISS
     vent_tick(c);
 #endif
-    clunk_tick(c);
     tracker_tick(c);
 }
 
