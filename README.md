@@ -1,5 +1,9 @@
 # Ambient Pocket
 
+[![Watch the Ambient Pocket promo video](https://img.youtube.com/vi/EJAlNL1-o_M/maxresdefault.jpg)](https://youtu.be/EJAlNL1-o_M)
+
+*Watch the promo video: https://youtu.be/EJAlNL1-o_M*
+
 A generative ambient music core for the Analogue Pocket (openFPGA). It plays procedurally generated ambient music indefinitely, in one of five styles:
 
 | Mode | Character |
