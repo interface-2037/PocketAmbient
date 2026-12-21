@@ -200,3 +200,10 @@ licenses; see `THIRD_PARTY_NOTICES.md`.
 ## Legal
 
 Analogue's Development program was created to further video game hardware preservation with FPGA technology. Analogue Developers have access to Analogue Pocket I/O's so Developers can utilize cartridge adapters or interface with other pieces of original or bespoke hardware to support legacy media. Analogue does not support or endorse the unauthorized use or distribution of material protected by copyright or other intellectual property rights.
+
+## Support
+
+If this project is useful to you, you can support Interface 2037 on Buy Me a Coffee:
+https://buymeacoffee.com/interface2037
+
+Supporter donations help cover hardware, tools, and time for new releases and updates. Thank you!
