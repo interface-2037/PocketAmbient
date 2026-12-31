@@ -12,7 +12,7 @@ Saves/ambient/interface2037.AmbientPocket/.
 
 dist/sdcard/
   Cores/interface2037.AmbientPocket/  bitstream.rbf_r, core.json, audio.json, data.json, input.json,
-                                 interact.json, video.json, variants.json, icon.bin
+                                 interact.json, video.json, variants.json, updaters.json, icon.bin
   Platforms/ambient.json
   Platforms/_images/ambient.bin
   Assets/ambient/common/composer.bin       (--dev only)
@@ -55,7 +55,7 @@ def main():
     os.makedirs(os.path.join(out, "Platforms", "_images"))
     subprocess.check_call([sys.executable, os.path.join(ROOT, "tools", "reverse_bits.py"), rbf,
                            os.path.join(core_dir, "bitstream.rbf_r")])
-    for name in ["core", "audio", "data", "input", "interact", "video", "variants"]:
+    for name in ["core", "audio", "data", "input", "interact", "video", "variants", "updaters"]:
         src = os.path.join(pkg, "data_dev.json" if dev and name == "data" else f"{name}.json")
         json.load(open(src, encoding="utf-8"))                     # fail early on bad JSON
         shutil.copy(src, os.path.join(core_dir, f"{name}.json"))
